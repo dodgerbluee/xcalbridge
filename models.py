@@ -104,3 +104,4 @@ class AppSettings(BaseModel):
     ollama_model: str = "llama3.2"
     sync_interval_hours: int = 3
     default_event_duration_minutes: int = 90
+    timezone: str = "America/Chicago"

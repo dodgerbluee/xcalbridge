@@ -35,6 +35,7 @@ async def save_settings(
     ollama_model: str = Form(...),
     sync_interval_hours: int = Form(...),
     default_event_duration_minutes: int = Form(...),
+    timezone: str = Form(...),
 ) -> RedirectResponse:
     """Save settings and redirect back."""
     update_settings({
@@ -42,10 +43,11 @@ async def save_settings(
         "ollama_model": ollama_model.strip(),
         "sync_interval_hours": str(max(1, sync_interval_hours)),
         "default_event_duration_minutes": str(max(15, default_event_duration_minutes)),
+        "timezone": timezone.strip(),
     })
     logger.info(
-        "Settings updated: ollama=%s model=%s interval=%dh duration=%dm",
-        ollama_url, ollama_model, sync_interval_hours, default_event_duration_minutes,
+        "Settings updated: ollama=%s model=%s interval=%dh duration=%dm tz=%s",
+        ollama_url, ollama_model, sync_interval_hours, default_event_duration_minutes, timezone,
     )
 
     # Reschedule the sync job with the new interval

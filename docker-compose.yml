@@ -9,6 +9,7 @@ services:
     environment:
       - DATA_DIR=/data
       - SYNC_INTERVAL_HOURS=3
+      - TIMEZONE=America/Chicago
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]

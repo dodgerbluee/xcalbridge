@@ -65,6 +65,42 @@
                 <small>Used when no end time is provided in the spreadsheet</small>
             </label>
         </div>
+
+        <label for="timezone">
+            Timezone
+            <select id="timezone" name="timezone">
+                {% set tz = settings.get('timezone', 'America/Chicago') %}
+                <optgroup label="United States">
+                    <option value="America/New_York" {{ 'selected' if tz == 'America/New_York' }}>America/New_York (Eastern)</option>
+                    <option value="America/Chicago" {{ 'selected' if tz == 'America/Chicago' }}>America/Chicago (Central)</option>
+                    <option value="America/Denver" {{ 'selected' if tz == 'America/Denver' }}>America/Denver (Mountain)</option>
+                    <option value="America/Los_Angeles" {{ 'selected' if tz == 'America/Los_Angeles' }}>America/Los_Angeles (Pacific)</option>
+                    <option value="America/Anchorage" {{ 'selected' if tz == 'America/Anchorage' }}>America/Anchorage (Alaska)</option>
+                    <option value="Pacific/Honolulu" {{ 'selected' if tz == 'Pacific/Honolulu' }}>Pacific/Honolulu (Hawaii)</option>
+                    <option value="America/Phoenix" {{ 'selected' if tz == 'America/Phoenix' }}>America/Phoenix (Arizona, no DST)</option>
+                </optgroup>
+                <optgroup label="Canada">
+                    <option value="America/Toronto" {{ 'selected' if tz == 'America/Toronto' }}>America/Toronto (Eastern)</option>
+                    <option value="America/Winnipeg" {{ 'selected' if tz == 'America/Winnipeg' }}>America/Winnipeg (Central)</option>
+                    <option value="America/Edmonton" {{ 'selected' if tz == 'America/Edmonton' }}>America/Edmonton (Mountain)</option>
+                    <option value="America/Vancouver" {{ 'selected' if tz == 'America/Vancouver' }}>America/Vancouver (Pacific)</option>
+                </optgroup>
+                <optgroup label="Europe">
+                    <option value="Europe/London" {{ 'selected' if tz == 'Europe/London' }}>Europe/London (GMT/BST)</option>
+                    <option value="Europe/Berlin" {{ 'selected' if tz == 'Europe/Berlin' }}>Europe/Berlin (CET)</option>
+                    <option value="Europe/Paris" {{ 'selected' if tz == 'Europe/Paris' }}>Europe/Paris (CET)</option>
+                    <option value="Europe/Moscow" {{ 'selected' if tz == 'Europe/Moscow' }}>Europe/Moscow (MSK)</option>
+                </optgroup>
+                <optgroup label="Other">
+                    <option value="UTC" {{ 'selected' if tz == 'UTC' }}>UTC</option>
+                    <option value="Australia/Sydney" {{ 'selected' if tz == 'Australia/Sydney' }}>Australia/Sydney (AEST)</option>
+                    <option value="Asia/Tokyo" {{ 'selected' if tz == 'Asia/Tokyo' }}>Asia/Tokyo (JST)</option>
+                    <option value="Asia/Shanghai" {{ 'selected' if tz == 'Asia/Shanghai' }}>Asia/Shanghai (CST)</option>
+                    <option value="Asia/Kolkata" {{ 'selected' if tz == 'Asia/Kolkata' }}>Asia/Kolkata (IST)</option>
+                </optgroup>
+            </select>
+            <small>Timezone for event times in the calendar feed</small>
+        </label>
     </fieldset>
 
     <!-- Submit -->

@@ -6,6 +6,7 @@ import hashlib
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List
+from zoneinfo import ZoneInfo
 
 from ics import Calendar, Event
 from ics.grammar.parse import ContentLine
@@ -23,6 +24,18 @@ def _get_default_duration() -> timedelta:
     except Exception:
         minutes = 90
     return timedelta(minutes=minutes)
+
+
+def _get_timezone() -> ZoneInfo:
+    """Read timezone from DB settings."""
+    try:
+        from database import get_setting
+        tz_name = get_setting("timezone")
+        if tz_name:
+            return ZoneInfo(tz_name)
+    except Exception:
+        pass
+    return ZoneInfo("America/Chicago")
 
 
 def _make_uid(source_id: int, event: EventData) -> str:
@@ -51,6 +64,9 @@ def generate_ics(
     # for setting a display name on the calendar.
     cal.extra.append(ContentLine(name="X-WR-CALNAME", value=calendar_name))
 
+    tz = _get_timezone()
+    cal.extra.append(ContentLine(name="X-WR-TIMEZONE", value=str(tz)))
+
     for ev_data in events:
         e = Event()
         e.uid = _make_uid(source_id, ev_data)
@@ -62,13 +78,15 @@ def generate_ics(
             e.begin = dt
             e.make_all_day()
         else:
-            # Timed event
+            # Timed event — attach timezone so calendars don't assume UTC
             start_str = f"{ev_data.date} {ev_data.start_time}"
-            e.begin = datetime.strptime(start_str, "%Y-%m-%d %H:%M")
+            naive = datetime.strptime(start_str, "%Y-%m-%d %H:%M")
+            e.begin = naive.replace(tzinfo=tz)
 
             if ev_data.end_time:
                 end_str = f"{ev_data.date} {ev_data.end_time}"
-                e.end = datetime.strptime(end_str, "%Y-%m-%d %H:%M")
+                naive_end = datetime.strptime(end_str, "%Y-%m-%d %H:%M")
+                e.end = naive_end.replace(tzinfo=tz)
             else:
                 # Default duration from settings
                 e.end = e.begin + _get_default_duration()

@@ -11,6 +11,9 @@ DB_PATH = DATA_DIR / "db.sqlite"
 FEEDS_DIR = DATA_DIR / "feeds"
 UPLOADS_DIR = DATA_DIR / "uploads"
 
+# Timezone — used as default for the settings dropdown
+DEFAULT_TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
+
 # Sync interval in hours
 SYNC_INTERVAL_HOURS = int(os.getenv("SYNC_INTERVAL_HOURS", "3"))
 
