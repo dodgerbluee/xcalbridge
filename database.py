@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
-from config import DB_PATH
+from config import DB_PATH, DEFAULT_TIMEZONE
 from models import Source, SourceCreate, SourceUpdate
 
 _CREATE_TABLE = """
@@ -38,6 +38,7 @@ _DEFAULT_SETTINGS: Dict[str, str] = {
     "ollama_model": "llama3.2",
     "sync_interval_hours": "3",
     "default_event_duration_minutes": "90",
+    "timezone": DEFAULT_TIMEZONE,
 }
 
 
