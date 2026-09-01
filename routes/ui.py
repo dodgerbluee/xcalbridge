@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
+from datetime import datetime
 from threading import Thread
 from typing import Any, Dict, List, Optional
 
@@ -19,7 +19,15 @@ from database import (
     list_sources,
     update_source,
 )
-from models import SourceCreate, SourceUpdate
+from models import (
+    EVENT_DURATION_OPTIONS,
+    SEASON_OPTIONS,
+    SourceCreate,
+    SourceUpdate,
+    _normalize_year,
+    build_calendar_name,
+)
+from services.enrich import enrich_events, events_from_json
 from services.parser import (
     auto_detect_columns,
     dataframe_to_events,
@@ -27,12 +35,80 @@ from services.parser import (
     read_spreadsheet,
     read_spreadsheet_from_bytes,
 )
-from services.sync import delete_source_files, slugify, sync_source
+from services.sync import delete_source_files, publish_events, slugify, sync_source
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
+
+
+def _blank(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _resolve_year(year: Optional[int]) -> int:
+    normalized = _normalize_year(year)
+    return normalized if normalized else datetime.now().year
+
+
+def _composed_calendar_name(
+    kid_name: Optional[str],
+    sport: Optional[str],
+    season: Optional[str],
+    year: Optional[int],
+) -> str:
+    return build_calendar_name(
+        _blank(kid_name),
+        _blank(sport),
+        _blank(season),
+        _resolve_year(year),
+    )
+
+
+def _mapping_from_form(
+    col_event_name: Optional[str],
+    col_date: Optional[str],
+    col_start_time: Optional[str],
+    col_end_time: Optional[str],
+    col_location: Optional[str],
+    col_description: Optional[str],
+    col_home_team: Optional[str],
+    col_away_team: Optional[str],
+) -> Dict[str, Optional[str]]:
+    return {
+        "event_name": _blank(col_event_name),
+        "date": _blank(col_date),
+        "start_time": _blank(col_start_time),
+        "end_time": _blank(col_end_time),
+        "location": _blank(col_location),
+        "description": _blank(col_description),
+        "home_team": _blank(col_home_team),
+        "away_team": _blank(col_away_team),
+    }
+
+
+def _form_context(request: Request, source=None, columns=None, mapping=None, edit: bool = False):
+    saved_events = []
+    if source and source.events_json:
+        try:
+            saved_events = [e.model_dump() for e in events_from_json(source.events_json)]
+        except Exception:
+            saved_events = []
+    return {
+        "request": request,
+        "source": source,
+        "columns": columns or [],
+        "mapping": mapping or (source.column_mapping if source else {}),
+        "edit": edit,
+        "duration_options": EVENT_DURATION_OPTIONS,
+        "season_options": SEASON_OPTIONS,
+        "current_year": datetime.now().year,
+        "saved_events": saved_events,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -54,13 +130,7 @@ def dashboard(request: Request) -> HTMLResponse:
 
 @router.get("/sources/new", response_class=HTMLResponse)
 def new_source_form(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse("source_form.html", {
-        "request": request,
-        "source": None,
-        "columns": [],
-        "mapping": {},
-        "edit": False,
-    })
+    return templates.TemplateResponse("source_form.html", _form_context(request, edit=False))
 
 
 # ---------------------------------------------------------------------------
@@ -84,13 +154,10 @@ def edit_source_form(request: Request, source_id: int) -> HTMLResponse:
     except Exception:
         pass
 
-    return templates.TemplateResponse("source_form.html", {
-        "request": request,
-        "source": source,
-        "columns": columns,
-        "mapping": source.column_mapping,
-        "edit": True,
-    })
+    return templates.TemplateResponse(
+        "source_form.html",
+        _form_context(request, source=source, columns=columns, mapping=source.column_mapping, edit=True),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -100,9 +167,14 @@ def edit_source_form(request: Request, source_id: int) -> HTMLResponse:
 @router.post("/sources/create", response_class=HTMLResponse)
 async def create_source_form(
     request: Request,
-    name: str = Form(...),
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
+    kid_name: Optional[str] = Form(None),
+    sport: Optional[str] = Form(None),
+    season: Optional[str] = Form(None),
+    year: Optional[int] = Form(None),
+    default_duration_minutes: int = Form(90),
+    events_json: Optional[str] = Form(None),
     col_event_name: Optional[str] = Form(None),
     col_date: Optional[str] = Form(None),
     col_start_time: Optional[str] = Form(None),
@@ -113,19 +185,13 @@ async def create_source_form(
     col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> RedirectResponse:
+    name = _composed_calendar_name(kid_name, sport, season, year)
     slug = slugify(name)
 
-    # Build column mapping
-    mapping = {
-        "event_name": col_event_name or None,
-        "date": col_date or None,
-        "start_time": col_start_time or None,
-        "end_time": col_end_time or None,
-        "location": col_location or None,
-        "description": col_description or None,
-        "home_team": col_home_team or None,
-        "away_team": col_away_team or None,
-    }
+    mapping = _mapping_from_form(
+        col_event_name, col_date, col_start_time, col_end_time,
+        col_location, col_description, col_home_team, col_away_team,
+    )
 
     # Handle file upload
     upload_filename: Optional[str] = None
@@ -157,16 +223,34 @@ async def create_source_form(
         except Exception:
             logger.warning("Auto-detect failed for '%s', saving empty mapping", name)
 
+    edited_events = []
+    if events_json and events_json.strip():
+        try:
+            edited_events = events_from_json(events_json)
+        except Exception:
+            logger.warning("Could not parse edited preview events", exc_info=True)
+
     data = SourceCreate(
         name=name,
         source_type=source_type,
         source_url=source_url if source_url else None,
         column_mapping=mapping,
+        kid_name=_blank(kid_name),
+        sport=_blank(sport),
+        season=_blank(season),
+        year=_resolve_year(year),
+        default_duration_minutes=default_duration_minutes or 90,
+        events_json=events_json if edited_events else None,
     )
     source = create_source(data, slug, upload_filename)
 
-    # Trigger initial sync
-    if source:
+    if source and edited_events:
+        try:
+            publish_events(source, edited_events)
+        except Exception:
+            logger.exception("Failed to publish edited events for '%s'", name)
+            Thread(target=sync_source, args=(source,), daemon=True).start()
+    elif source:
         Thread(target=sync_source, args=(source,), daemon=True).start()
 
     return RedirectResponse(url="/", status_code=303)
@@ -180,9 +264,14 @@ async def create_source_form(
 async def update_source_form(
     request: Request,
     source_id: int,
-    name: str = Form(...),
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
+    kid_name: Optional[str] = Form(None),
+    sport: Optional[str] = Form(None),
+    season: Optional[str] = Form(None),
+    year: Optional[int] = Form(None),
+    default_duration_minutes: int = Form(90),
+    events_json: Optional[str] = Form(None),
     col_event_name: Optional[str] = Form(None),
     col_date: Optional[str] = Form(None),
     col_start_time: Optional[str] = Form(None),
@@ -197,16 +286,12 @@ async def update_source_form(
     if not existing:
         raise HTTPException(404, "Source not found")
 
-    mapping = {
-        "event_name": col_event_name or None,
-        "date": col_date or None,
-        "start_time": col_start_time or None,
-        "end_time": col_end_time or None,
-        "location": col_location or None,
-        "description": col_description or None,
-        "home_team": col_home_team or None,
-        "away_team": col_away_team or None,
-    }
+    name = _composed_calendar_name(kid_name, sport, season, year)
+
+    mapping = _mapping_from_form(
+        col_event_name, col_date, col_start_time, col_end_time,
+        col_location, col_description, col_home_team, col_away_team,
+    )
 
     upload_filename: Optional[str] = None
     if file and file.filename:
@@ -218,16 +303,34 @@ async def update_source_form(
             content = await file.read()
             f.write(content)
 
+    edited_events = []
+    if events_json and events_json.strip():
+        try:
+            edited_events = events_from_json(events_json)
+        except Exception:
+            logger.warning("Could not parse edited preview events", exc_info=True)
+
     data = SourceUpdate(
         name=name,
         source_type=source_type,
         source_url=source_url if source_url else None,
         column_mapping=mapping,
+        kid_name=_blank(kid_name) or "",
+        sport=_blank(sport) or "",
+        season=_blank(season) or "",
+        year=_resolve_year(year),
+        default_duration_minutes=default_duration_minutes or 90,
+        events_json=events_json if edited_events else existing.events_json,
     )
     source = update_source(source_id, data, upload_filename)
 
-    # Re-sync after update
-    if source:
+    if source and edited_events:
+        try:
+            publish_events(source, edited_events)
+        except Exception:
+            logger.exception("Failed to publish edited events for '%s'", name)
+            Thread(target=sync_source, args=(source,), daemon=True).start()
+    elif source:
         Thread(target=sync_source, args=(source,), daemon=True).start()
 
     return RedirectResponse(url="/", status_code=303)
@@ -282,6 +385,17 @@ async def preview_events(
     request: Request,
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
+    kid_name: Optional[str] = Form(None),
+    sport: Optional[str] = Form(None),
+    default_duration_minutes: Optional[int] = Form(None),
+    col_event_name: Optional[str] = Form(None),
+    col_date: Optional[str] = Form(None),
+    col_start_time: Optional[str] = Form(None),
+    col_end_time: Optional[str] = Form(None),
+    col_location: Optional[str] = Form(None),
+    col_description: Optional[str] = Form(None),
+    col_home_team: Optional[str] = Form(None),
+    col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> HTMLResponse:
     try:
@@ -307,11 +421,22 @@ async def preview_events(
             })
 
         columns = list(df.columns)
-        mapping = auto_detect_columns(columns)
+        mapping = _mapping_from_form(
+            col_event_name, col_date, col_start_time, col_end_time,
+            col_location, col_description, col_home_team, col_away_team,
+        )
+        if not mapping.get("date"):
+            mapping = auto_detect_columns(columns)
 
-        # Parse events using auto-detected mapping
         parsed = dataframe_to_events(df, mapping)
-        events = [e.model_dump() for e in parsed[:25]]  # Limit preview to 25
+        duration = default_duration_minutes or 90
+        parsed = enrich_events(
+            parsed,
+            kid_name=_blank(kid_name),
+            sport=_blank(sport),
+            duration_minutes=duration,
+        )
+        events = [e.model_dump() for e in parsed]
 
         return templates.TemplateResponse("partials/preview_table.html", {
             "request": request,

@@ -19,7 +19,7 @@ from database import (
     list_sources,
     update_source,
 )
-from models import SourceCreate, SourceUpdate
+from models import SourceCreate, SourceUpdate, _normalize_year, build_calendar_name
 from services.sync import delete_source_files, slugify, sync_source
 
 logger = logging.getLogger(__name__)
@@ -50,12 +50,19 @@ def api_list_sources() -> List[Dict[str, Any]]:
 
 @router.post("/sources")
 async def api_create_source(
-    name: str = Form(...),
+    name: Optional[str] = Form(None),
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
     column_mapping: str = Form("{}"),
+    kid_name: Optional[str] = Form(None),
+    sport: Optional[str] = Form(None),
+    season: Optional[str] = Form(None),
+    year: Optional[int] = Form(None),
+    default_duration_minutes: int = Form(90),
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
+    composed = build_calendar_name(kid_name, sport, season, year)
+    name = composed if composed != "Calendar" else (name or "Calendar")
     slug = slugify(name)
 
     # Handle file upload
@@ -82,6 +89,11 @@ async def api_create_source(
         source_type=source_type,
         source_url=source_url if source_url else None,
         column_mapping=mapping,
+        kid_name=kid_name.strip() if kid_name and kid_name.strip() else None,
+        sport=sport.strip() if sport and sport.strip() else None,
+        season=season.strip() if season and season.strip() else None,
+        year=_normalize_year(year) or None,
+        default_duration_minutes=default_duration_minutes or 90,
     )
 
     source = create_source(data, slug, upload_filename)
@@ -109,6 +121,11 @@ async def api_update_source(
     source_type: Optional[str] = Form(None),
     source_url: Optional[str] = Form(None),
     column_mapping: Optional[str] = Form(None),
+    kid_name: Optional[str] = Form(None),
+    sport: Optional[str] = Form(None),
+    season: Optional[str] = Form(None),
+    year: Optional[int] = Form(None),
+    default_duration_minutes: Optional[int] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
     existing = get_source(source_id)
@@ -135,11 +152,25 @@ async def api_update_source(
         except json.JSONDecodeError:
             mapping = None
 
+    composed = build_calendar_name(
+        kid_name if kid_name is not None else existing.kid_name,
+        sport if sport is not None else existing.sport,
+        season if season is not None else existing.season,
+        year if year is not None else existing.year,
+    )
+    if composed != "Calendar":
+        name = composed
+
     data = SourceUpdate(
         name=name,
         source_type=source_type,
         source_url=source_url,
         column_mapping=mapping,
+        kid_name=kid_name,
+        sport=sport,
+        season=season,
+        year=_normalize_year(year) if year is not None else None,
+        default_duration_minutes=default_duration_minutes,
     )
 
     source = update_source(source_id, data, upload_filename)

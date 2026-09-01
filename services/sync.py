@@ -14,6 +14,27 @@ from models import Source
 logger = logging.getLogger(__name__)
 
 
+def publish_events(source: Source, events: list) -> None:
+    """Write an ICS feed from an already-built event list (e.g. edited preview)."""
+    from database import update_source_events, update_source_status
+    from services.enrich import events_to_json
+    from services.ics_generator import generate_ics
+
+    if not events:
+        raise ValueError("No events to publish")
+
+    generate_ics(
+        events,
+        source.id,
+        source.name,
+        source.slug,
+        duration_minutes=source.default_duration_minutes,
+    )
+    update_source_events(source.id, events_to_json(events))
+    now = datetime.now(timezone.utc).isoformat()
+    update_source_status(source.id, "synced", last_sync=now)
+
+
 def slugify(name: str) -> str:
     """Convert a source name into a URL-safe slug."""
     # Normalize unicode
@@ -90,8 +111,24 @@ def sync_source(source: Source) -> None:
                 "No events could be parsed. Check your column mapping."
             )
 
+        from services.enrich import enrich_events, events_to_json
+        events = enrich_events(
+            events,
+            kid_name=source.kid_name,
+            sport=source.sport,
+            duration_minutes=source.default_duration_minutes or 90,
+        )
+
         # Step 4: Generate ICS
-        generate_ics(events, source_id, source.name, source.slug)
+        generate_ics(
+            events,
+            source_id,
+            source.name,
+            source.slug,
+            duration_minutes=source.default_duration_minutes,
+        )
+        from database import update_source_events
+        update_source_events(source_id, events_to_json(events))
 
         # Step 5: Success
         now = datetime.now(timezone.utc).isoformat()

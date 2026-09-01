@@ -13,7 +13,9 @@
     <tbody>
         {% for source in sources %}
         <tr>
-            <td><strong>{{ source.name }}</strong></td>
+            <td>
+                <strong>{{ source.name }}</strong>
+            </td>
             <td>{{ source.source_type_display }}</td>
             <td>
                 {% if source.last_sync %}

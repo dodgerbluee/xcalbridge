@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from zoneinfo import ZoneInfo
 
 from ics import Calendar, Event
@@ -54,6 +54,7 @@ def generate_ics(
     source_id: int,
     calendar_name: str,
     slug: str,
+    duration_minutes: Optional[int] = None,
 ) -> Path:
     """Generate an ICS file from a list of events and write it to disk.
 
@@ -86,10 +87,14 @@ def generate_ics(
             if ev_data.end_time:
                 end_str = f"{ev_data.date} {ev_data.end_time}"
                 naive_end = datetime.strptime(end_str, "%Y-%m-%d %H:%M")
+                # Overnight: end clock time is earlier than start
+                if naive_end <= naive:
+                    naive_end += timedelta(days=1)
                 e.end = naive_end.replace(tzinfo=tz)
             else:
-                # Default duration from settings
-                e.end = e.begin + _get_default_duration()
+                minutes = duration_minutes if duration_minutes else None
+                fallback = timedelta(minutes=minutes) if minutes else _get_default_duration()
+                e.end = e.begin + fallback
 
         if ev_data.location:
             e.location = ev_data.location

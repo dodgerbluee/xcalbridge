@@ -7,13 +7,11 @@
 {% if events %}
 <article>
     <header>
-        <strong>Preview: {{ events|length }} event(s) found</strong>
-        {% if events|length == 25 %}
-        <small>(showing first 25)</small>
-        {% endif %}
+        <strong>Preview: {{ events|length }} event(s)</strong>
+        <small> — edit any cell before saving</small>
     </header>
     <figure>
-    <table>
+    <table id="preview-events" class="preview-edit-table">
         <thead>
             <tr>
                 <th>Event</th>
@@ -21,16 +19,31 @@
                 <th>Start</th>
                 <th>End</th>
                 <th>Location</th>
+                <th></th>
             </tr>
         </thead>
         <tbody>
             {% for event in events %}
             <tr>
-                <td>{{ event.event_name }}</td>
-                <td>{{ event.date }}</td>
-                <td>{{ event.start_time or 'All day' }}</td>
-                <td>{{ event.end_time or '-' }}</td>
-                <td>{{ event.location or '-' }}</td>
+                <td>
+                    <input type="text" data-field="event_name" value="{{ event.event_name }}" aria-label="Event name">
+                    <input type="hidden" data-field="description" value="{{ event.description or '' }}">
+                </td>
+                <td>
+                    <input type="date" data-field="date" value="{{ event.date }}" aria-label="Date" required>
+                </td>
+                <td>
+                    <input type="time" data-field="start_time" value="{{ event.start_time or '' }}" aria-label="Start time">
+                </td>
+                <td>
+                    <input type="time" data-field="end_time" value="{{ event.end_time or '' }}" aria-label="End time">
+                </td>
+                <td>
+                    <input type="text" data-field="location" value="{{ event.location or '' }}" aria-label="Location">
+                </td>
+                <td>
+                    <button type="button" class="outline secondary preview-remove" onclick="removePreviewRow(this)" title="Remove event" aria-label="Remove event">&times;</button>
+                </td>
             </tr>
             {% endfor %}
         </tbody>
@@ -41,7 +54,6 @@
 
 {% if columns %}
 <script>
-// Update column mapping dropdowns with detected columns
 (function() {
     const columns = {{ columns | tojson }};
     const mapping = {{ mapping | tojson }};
@@ -52,20 +64,14 @@
         const select = document.getElementById(fieldId);
         if (!select) return;
 
-        // Save current value
-        const currentVal = select.value;
-
-        // Clear existing options (keep first "not mapped" option)
         while (select.options.length > 1) {
             select.remove(1);
         }
 
-        // Add detected columns
         columns.forEach(function(col) {
             const opt = document.createElement('option');
             opt.value = col;
             opt.textContent = col;
-            // Pre-select if auto-detected
             const mapKey = mapKeys[idx];
             if (mapping[mapKey] === col) {
                 opt.selected = true;
@@ -74,7 +80,6 @@
         });
     });
 
-    // Open the column mapping section
     const details = document.getElementById('column-mapping-section');
     if (details) details.open = true;
 })();
