@@ -7,16 +7,65 @@
 
 <form method="post"
       action="{% if edit %}/sources/{{ source.id }}/update{% else %}/sources/create{% endif %}"
-      enctype="multipart/form-data">
+      enctype="multipart/form-data"
+      onsubmit="return collectPreviewEvents()">
 
-    <!-- Name -->
-    <label for="name">
-        Calendar Name
-        <input type="text" id="name" name="name"
-               value="{{ source.name if source else '' }}"
-               placeholder="e.g. Ivy Softball"
-               required>
-    </label>
+    <input type="hidden" name="events_json" id="events_json" value="">
+
+    {% set year_value = source.year if source and source.year else current_year %}
+    <div class="grid">
+        <label for="kid_name">
+            Kid name
+            <input type="text" id="kid_name" name="kid_name"
+                   value="{{ source.kid_name if source and source.kid_name else '' }}"
+                   placeholder="e.g. Billy"
+                   required
+                   oninput="updateCalendarName()">
+        </label>
+        <label for="sport">
+            Sport
+            <input type="text" id="sport" name="sport"
+                   value="{{ source.sport if source and source.sport else '' }}"
+                   placeholder="e.g. Football"
+                   required
+                   oninput="updateCalendarName()">
+        </label>
+    </div>
+
+    <div class="grid">
+        <label for="season">
+            Season
+            <select id="season" name="season" required onchange="updateCalendarName()">
+                <option value="">Select season...</option>
+                {% for option in season_options %}
+                <option value="{{ option }}" {% if source and source.season == option %}selected{% endif %}>{{ option }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label for="year">
+            Year
+            <input type="number" id="year" name="year"
+                   value="{{ year_value }}"
+                   min="2000" max="2100" step="1" required
+                   oninput="updateCalendarName()">
+        </label>
+        <label for="default_duration_minutes">
+            Event length
+            <select id="default_duration_minutes" name="default_duration_minutes">
+                {% set selected_duration = source.default_duration_minutes if source else 90 %}
+                {% for minutes, label in duration_options %}
+                <option value="{{ minutes }}" {% if minutes == selected_duration %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <small>Used as the end time when the spreadsheet has none</small>
+        </label>
+    </div>
+
+    <p class="calendar-name-preview">
+        Calendar name: <strong id="calendar-name-preview">—</strong>
+        <small>Feed and ICS title use <code>KidName Sport Season YY</code>, e.g. Billy Football Spring 26</small>
+    </p>
+    <p><small>Event titles look like <code>KidName Sport Field 5A vs Opponent</code>. Field is parsed from the location when present.</small></p>
 
     <!-- Source Type -->
     <label for="source_type">
@@ -76,7 +125,13 @@
             </button>
         </div>
         <div id="ai-status"></div>
-        <div id="preview-results" class="preview-container"></div>
+        <div id="preview-results" class="preview-container">
+            {% if saved_events %}
+            {% with events=saved_events, columns=columns, mapping=mapping, error=None %}
+            {% include "partials/preview_table.html" %}
+            {% endwith %}
+            {% endif %}
+        </div>
     </div>
 
     <!-- Column Mapping -->
@@ -179,6 +234,23 @@
 </form>
 
 <script>
+function updateCalendarName() {
+    var kid = (document.getElementById('kid_name').value || '').trim();
+    var sport = (document.getElementById('sport').value || '').trim();
+    var season = (document.getElementById('season').value || '').trim();
+    var yearRaw = parseInt(document.getElementById('year').value, 10);
+    var parts = [];
+    if (kid) parts.push(kid);
+    if (sport) parts.push(sport);
+    if (season) parts.push(season);
+    if (!isNaN(yearRaw) && yearRaw > 0) {
+        var full = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
+        parts.push(('0' + (full % 100)).slice(-2));
+    }
+    var preview = document.getElementById('calendar-name-preview');
+    preview.textContent = parts.length ? parts.join(' ') : '—';
+}
+
 function toggleSourceFields() {
     const sourceType = document.getElementById('source_type').value;
     const urlField = document.getElementById('url-field');
@@ -188,33 +260,48 @@ function toggleSourceFields() {
     fileField.style.display = ['excel_upload', 'csv_upload'].includes(sourceType) ? 'block' : 'none';
 }
 
-function previewEvents() {
-    const form = document.querySelector('form');
-    const formData = new FormData();
+function appendSourcePayload(formData) {
     const sourceType = document.getElementById('source_type').value;
-
-    if (!sourceType) {
-        alert('Please select a source type first');
-        return;
-    }
-
     formData.append('source_type', sourceType);
+    formData.append('kid_name', document.getElementById('kid_name').value);
+    formData.append('sport', document.getElementById('sport').value);
+    formData.append('season', document.getElementById('season').value);
+    formData.append('year', document.getElementById('year').value);
+    formData.append('default_duration_minutes', document.getElementById('default_duration_minutes').value);
+
+    ['col_event_name', 'col_date', 'col_start_time', 'col_end_time',
+     'col_location', 'col_description', 'col_home_team', 'col_away_team'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el && el.value) formData.append(id, el.value);
+    });
 
     if (['excel_url', 'csv_url'].includes(sourceType)) {
         const url = document.getElementById('source_url').value;
         if (!url) {
             alert('Please enter a source URL');
-            return;
+            return false;
         }
         formData.append('source_url', url);
     } else {
         const fileInput = document.getElementById('file');
         if (!fileInput.files.length) {
             alert('Please select a file');
-            return;
+            return false;
         }
         formData.append('file', fileInput.files[0]);
     }
+    return true;
+}
+
+function previewEvents() {
+    const sourceType = document.getElementById('source_type').value;
+    if (!sourceType) {
+        alert('Please select a source type first');
+        return;
+    }
+
+    const formData = new FormData();
+    if (!appendSourcePayload(formData)) return;
 
     const btn = document.getElementById('preview-btn');
     btn.setAttribute('aria-busy', 'true');
@@ -235,35 +322,56 @@ function previewEvents() {
         });
 }
 
-// Initialize field visibility on page load
+function collectPreviewEvents() {
+    var table = document.getElementById('preview-events');
+    var hidden = document.getElementById('events_json');
+    if (!table) {
+        hidden.value = '';
+        return true;
+    }
+    var rows = table.querySelectorAll('tbody tr');
+    var events = [];
+    rows.forEach(function(row) {
+        if (row.classList.contains('removed')) return;
+        var name = row.querySelector('[data-field="event_name"]');
+        var date = row.querySelector('[data-field="date"]');
+        if (!name || !date || !date.value) return;
+        var start = row.querySelector('[data-field="start_time"]');
+        var end = row.querySelector('[data-field="end_time"]');
+        var loc = row.querySelector('[data-field="location"]');
+        var desc = row.querySelector('[data-field="description"]');
+        var startVal = start && start.value ? start.value : '';
+        events.push({
+            event_name: name.value.trim() || 'Event',
+            date: date.value,
+            start_time: startVal || null,
+            end_time: (end && end.value) ? end.value : null,
+            location: loc && loc.value.trim() ? loc.value.trim() : null,
+            description: desc && desc.value.trim() ? desc.value.trim() : null,
+            all_day: !startVal
+        });
+    });
+    hidden.value = JSON.stringify(events);
+    return true;
+}
+
+function removePreviewRow(btn) {
+    var row = btn.closest('tr');
+    if (row) row.remove();
+}
+
 toggleSourceFields();
+updateCalendarName();
 
 function askAI() {
-    var formData = new FormData();
     var sourceType = document.getElementById('source_type').value;
-
     if (!sourceType) {
         alert('Please select a source type first');
         return;
     }
 
-    formData.append('source_type', sourceType);
-
-    if (['excel_url', 'csv_url'].indexOf(sourceType) >= 0) {
-        var url = document.getElementById('source_url').value;
-        if (!url) {
-            alert('Please enter a source URL');
-            return;
-        }
-        formData.append('source_url', url);
-    } else {
-        var fileInput = document.getElementById('file');
-        if (!fileInput.files.length) {
-            alert('Please select a file');
-            return;
-        }
-        formData.append('file', fileInput.files[0]);
-    }
+    var formData = new FormData();
+    if (!appendSourcePayload(formData)) return;
 
     var btn = document.getElementById('ai-btn');
     var status = document.getElementById('ai-status');
@@ -285,7 +393,6 @@ function askAI() {
             var mapping = data.mapping;
             var columns = data.columns || [];
 
-            // Populate the column mapping dropdowns
             var fields = ['col_event_name', 'col_date', 'col_start_time', 'col_end_time', 'col_location', 'col_description', 'col_home_team', 'col_away_team'];
             var mapKeys = ['event_name', 'date', 'start_time', 'end_time', 'location', 'description', 'home_team', 'away_team'];
 
@@ -293,12 +400,10 @@ function askAI() {
                 var select = document.getElementById(fieldId);
                 if (!select) return;
 
-                // Clear existing options (keep first "not mapped" option)
                 while (select.options.length > 1) {
                     select.remove(1);
                 }
 
-                // Add columns
                 columns.forEach(function(col) {
                     var opt = document.createElement('option');
                     opt.value = col;
@@ -311,7 +416,6 @@ function askAI() {
                 });
             });
 
-            // Open the column mapping section
             var details = document.getElementById('column-mapping-section');
             if (details) details.open = true;
 

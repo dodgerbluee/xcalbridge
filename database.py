@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS sources (
     source_url TEXT,
     upload_filename TEXT,
     column_mapping TEXT NOT NULL DEFAULT '{}',
+    kid_name TEXT,
+    sport TEXT,
+    season TEXT,
+    year INTEGER,
+    default_duration_minutes INTEGER NOT NULL DEFAULT 90,
+    events_json TEXT,
     last_sync TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     error_message TEXT,
@@ -24,6 +30,15 @@ CREATE TABLE IF NOT EXISTS sources (
     updated_at TEXT NOT NULL
 );
 """
+
+_SOURCE_COLUMN_MIGRATIONS = [
+    ("kid_name", "TEXT"),
+    ("sport", "TEXT"),
+    ("season", "TEXT"),
+    ("year", "INTEGER"),
+    ("default_duration_minutes", "INTEGER NOT NULL DEFAULT 90"),
+    ("events_json", "TEXT"),
+]
 
 _CREATE_SETTINGS_TABLE = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -51,11 +66,22 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _migrate_sources(conn: sqlite3.Connection) -> None:
+    """Add columns introduced after the original schema."""
+    existing = {
+        row[1] for row in conn.execute("PRAGMA table_info(sources)").fetchall()
+    }
+    for name, typedef in _SOURCE_COLUMN_MIGRATIONS:
+        if name not in existing:
+            conn.execute(f"ALTER TABLE sources ADD COLUMN {name} {typedef}")
+
+
 def init_db() -> None:
     """Initialize the database schema."""
     with _get_conn() as conn:
         conn.execute(_CREATE_TABLE)
         conn.execute(_CREATE_SETTINGS_TABLE)
+        _migrate_sources(conn)
         # Seed default settings (only inserts if key doesn't already exist)
         for key, value in _DEFAULT_SETTINGS.items():
             conn.execute(
@@ -67,6 +93,8 @@ def init_db() -> None:
 def _row_to_source(row: sqlite3.Row) -> Source:
     d = dict(row)
     d["column_mapping"] = json.loads(d["column_mapping"]) if d["column_mapping"] else {}
+    if d.get("default_duration_minutes") is None:
+        d["default_duration_minutes"] = 90
     return Source(**d)
 
 
@@ -95,13 +123,17 @@ def get_source_by_slug(slug: str) -> Optional[Source]:
 def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] = None) -> Source:
     now = datetime.now(timezone.utc).isoformat()
     mapping_json = json.dumps(data.column_mapping) if data.column_mapping else "{}"
+    duration = data.default_duration_minutes or 90
     with _get_conn() as conn:
         cur = conn.execute(
             """INSERT INTO sources (name, slug, source_type, source_url, upload_filename,
-               column_mapping, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+               column_mapping, kid_name, sport, season, year, default_duration_minutes,
+               events_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
             (data.name, slug, data.source_type, data.source_url, upload_filename,
-             mapping_json, now, now),
+             mapping_json, data.kid_name or None, data.sport or None,
+             data.season or None, data.year, duration,
+             data.events_json, now, now),
         )
         source_id = cur.lastrowid
     return get_source(source_id)  # type: ignore[return-value]
@@ -117,6 +149,16 @@ def update_source(source_id: int, data: SourceUpdate, upload_filename: Optional[
     source_type = data.source_type if data.source_type is not None else existing.source_type
     source_url = data.source_url if data.source_url is not None else existing.source_url
     uf = upload_filename if upload_filename is not None else existing.upload_filename
+    kid_name = data.kid_name if data.kid_name is not None else existing.kid_name
+    sport = data.sport if data.sport is not None else existing.sport
+    season = data.season if data.season is not None else existing.season
+    year = data.year if data.year is not None else existing.year
+    duration = (
+        data.default_duration_minutes
+        if data.default_duration_minutes is not None
+        else existing.default_duration_minutes
+    )
+    events_json = data.events_json if data.events_json is not None else existing.events_json
 
     if data.column_mapping is not None:
         mapping_json = json.dumps(data.column_mapping)
@@ -130,9 +172,11 @@ def update_source(source_id: int, data: SourceUpdate, upload_filename: Optional[
     with _get_conn() as conn:
         conn.execute(
             """UPDATE sources SET name=?, slug=?, source_type=?, source_url=?,
-               upload_filename=?, column_mapping=?, updated_at=?
+               upload_filename=?, column_mapping=?, kid_name=?, sport=?, season=?,
+               year=?, default_duration_minutes=?, events_json=?, updated_at=?
                WHERE id=?""",
-            (name, slug, source_type, source_url, uf, mapping_json, now, source_id),
+            (name, slug, source_type, source_url, uf, mapping_json, kid_name, sport,
+             season, year, duration, events_json, now, source_id),
         )
     return get_source(source_id)
 
@@ -166,6 +210,16 @@ def update_column_mapping(source_id: int, mapping: dict) -> None:
         conn.execute(
             "UPDATE sources SET column_mapping=?, updated_at=? WHERE id=?",
             (mapping_json, now, source_id),
+        )
+
+
+def update_source_events(source_id: int, events_json: str) -> None:
+    """Persist the last generated/edited event list."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE sources SET events_json=?, updated_at=? WHERE id=?",
+            (events_json, now, source_id),
         )
 
 

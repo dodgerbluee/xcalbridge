@@ -141,6 +141,7 @@ def download_remote_source(url: str, source_type: str, slug: str) -> Path:
 _DATE_FORMATS = [
     "%m/%d/%Y", "%m-%d-%Y", "%Y-%m-%d", "%m/%d/%y", "%m-%d-%y",
     "%d/%m/%Y", "%B %d, %Y", "%b %d, %Y", "%Y/%m/%d",
+    "%A, %B %d, %Y", "%A, %b %d, %Y", "%a, %B %d, %Y", "%a, %b %d, %Y",
 ]
 
 _TIME_FORMATS = [
@@ -161,6 +162,7 @@ def _parse_date(value: Any) -> Optional[str]:
     s = str(value).strip()
     if not s:
         return None
+    s = re.sub(r"\s+", " ", s)
 
     for fmt in _DATE_FORMATS:
         try:

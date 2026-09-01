@@ -3,9 +3,51 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
+
+
+# Per-source fallback duration when a spreadsheet has no end time
+EVENT_DURATION_OPTIONS: List[Tuple[int, str]] = [
+    (30, "30 minutes"),
+    (60, "1 hour"),
+    (90, "1.5 hours"),
+    (120, "2 hours"),
+    (150, "2.5 hours"),
+    (180, "3 hours"),
+    (210, "3.5 hours"),
+    (240, "4 hours"),
+]
+
+SEASON_OPTIONS: List[str] = ["Spring", "Summer", "Fall", "Winter"]
+
+
+def _normalize_year(year: Optional[int]) -> Optional[int]:
+    if year is None:
+        return None
+    y = int(year)
+    if 0 <= y <= 99:
+        return 2000 + y
+    return y
+
+
+def build_calendar_name(
+    kid_name: Optional[str] = None,
+    sport: Optional[str] = None,
+    season: Optional[str] = None,
+    year: Optional[int] = None,
+) -> str:
+    """Build 'Billy Football Spring 26' from source fields."""
+    parts: List[str] = []
+    for value in (kid_name, sport, season):
+        text = (value or "").strip()
+        if text:
+            parts.append(text)
+    full_year = _normalize_year(year)
+    if full_year:
+        parts.append(f"{full_year % 100:02d}")
+    return " ".join(parts) or "Calendar"
 
 
 # ---------------------------------------------------------------------------
@@ -33,6 +75,12 @@ class SourceCreate(BaseModel):
     source_type: str  # excel_upload, excel_url, csv_upload, csv_url
     source_url: Optional[str] = None
     column_mapping: Dict[str, Optional[str]] = Field(default_factory=dict)
+    kid_name: Optional[str] = None
+    sport: Optional[str] = None
+    season: Optional[str] = None
+    year: Optional[int] = None
+    default_duration_minutes: int = 90
+    events_json: Optional[str] = None
 
 
 class SourceUpdate(BaseModel):
@@ -40,6 +88,12 @@ class SourceUpdate(BaseModel):
     source_type: Optional[str] = None
     source_url: Optional[str] = None
     column_mapping: Optional[Dict[str, Optional[str]]] = None
+    kid_name: Optional[str] = None
+    sport: Optional[str] = None
+    season: Optional[str] = None
+    year: Optional[int] = None
+    default_duration_minutes: Optional[int] = None
+    events_json: Optional[str] = None
 
 
 class Source(BaseModel):
@@ -50,6 +104,12 @@ class Source(BaseModel):
     source_url: Optional[str] = None
     upload_filename: Optional[str] = None
     column_mapping: Dict[str, Optional[str]] = Field(default_factory=dict)
+    kid_name: Optional[str] = None
+    sport: Optional[str] = None
+    season: Optional[str] = None
+    year: Optional[int] = None
+    default_duration_minutes: int = 90
+    events_json: Optional[str] = None
     last_sync: Optional[str] = None
     status: str = "pending"
     error_message: Optional[str] = None
