@@ -38,6 +38,12 @@
                 </span>
             </td>
             <td class="actions">
+                <a href="/sources/{{ source.id }}/events"
+                   class="action-btn"
+                   hx-get="/sources/{{ source.id }}/events"
+                   hx-target="#feed-preview"
+                   hx-swap="innerHTML"
+                   title="Preview calendar events">Preview</a>
                 <a href="/sources/{{ source.id }}/edit" class="action-btn" title="Edit">Edit</a>
                 <button class="action-btn outline secondary"
                         hx-post="/sources/{{ source.id }}/sync"

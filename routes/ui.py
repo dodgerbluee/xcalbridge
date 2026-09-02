@@ -377,6 +377,42 @@ def sync_source_ui(request: Request, source_id: int) -> HTMLResponse:
 
 
 # ---------------------------------------------------------------------------
+# Preview saved calendar events
+# ---------------------------------------------------------------------------
+
+@router.get("/sources/{source_id}/events", response_class=HTMLResponse)
+def source_events(request: Request, source_id: int) -> HTMLResponse:
+    source = get_source(source_id)
+    if not source:
+        raise HTTPException(404, "Source not found")
+
+    events: List[Dict[str, Any]] = []
+    error = None
+    if source.events_json:
+        try:
+            parsed = events_from_json(source.events_json)
+            events = [e.model_dump() for e in parsed]
+            events.sort(key=lambda e: (e.get("date") or "", e.get("start_time") or ""))
+        except Exception:
+            logger.exception("Could not read saved events for source %s", source_id)
+            error = "Could not read saved events for this calendar."
+
+    context = {
+        "request": request,
+        "source": source,
+        "events": events,
+        "error": error,
+        "inline": bool(request.headers.get("HX-Request")),
+    }
+    template = (
+        "partials/feed_events.html"
+        if request.headers.get("HX-Request")
+        else "feed_events.html"
+    )
+    return templates.TemplateResponse(template, context)
+
+
+# ---------------------------------------------------------------------------
 # Preview (HTMX) — parse uploaded file or URL and show events
 # ---------------------------------------------------------------------------
 

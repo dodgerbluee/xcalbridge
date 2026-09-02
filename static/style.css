@@ -182,3 +182,18 @@ footer.container {
     display: block;
     margin-top: 0.25rem;
 }
+
+.feed-preview {
+    margin-top: 1.5rem;
+}
+
+.feed-events-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.feed-events-header .action-btn {
+    flex-shrink: 0;
+}
