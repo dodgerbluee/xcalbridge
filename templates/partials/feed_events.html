@@ -1,0 +1,54 @@
+{% if error %}
+<article class="error-article">
+    <header class="feed-events-header">
+        <strong>{{ source.name if source else 'Calendar' }}</strong>
+        {% if inline %}
+        <button type="button" class="outline secondary action-btn" onclick="document.getElementById('feed-preview').innerHTML=''">Close</button>
+        {% endif %}
+    </header>
+    <p>{{ error }}</p>
+</article>
+{% else %}
+<article class="feed-events">
+    <header class="feed-events-header">
+        <div>
+            <strong>{{ source.name }}</strong>
+            <small> — {{ events|length }} event(s)
+                · <a href="{{ source.feed_url }}" target="_blank">{{ source.feed_url }}</a>
+            </small>
+        </div>
+        {% if inline %}
+        <button type="button" class="outline secondary action-btn"
+                onclick="document.getElementById('feed-preview').innerHTML=''">Close</button>
+        {% endif %}
+    </header>
+    {% if events %}
+    <figure>
+    <table>
+        <thead>
+            <tr>
+                <th>Event</th>
+                <th>Date</th>
+                <th>Start</th>
+                <th>End</th>
+                <th>Location</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for event in events %}
+            <tr>
+                <td>{{ event.event_name }}</td>
+                <td>{{ event.date }}</td>
+                <td>{{ event.start_time or 'All day' }}</td>
+                <td>{{ event.end_time or '—' }}</td>
+                <td>{{ event.location or '—' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </figure>
+    {% else %}
+    <p class="muted">No events yet. Sync this source, or wait if a sync is still running.</p>
+    {% endif %}
+</article>
+{% endif %}
