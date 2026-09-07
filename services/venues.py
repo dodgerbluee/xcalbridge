@@ -27,6 +27,11 @@ _USER_AGENT = "xCalBridge/1.1 (calendar schedule importer)"
 _VENUE_ALIASES: List[Tuple[str, str, str]] = [
     # name, regex, street address
     (
+        "Cedar Hall Church",
+        r"Cedar Hall\s*church",
+        "100 Example Ave, Springfield",
+    ),
+    (
         "Maple Grove Phase Two",
         r"Maple Grove.*phase\s*(?:2|two|ii)\b",
         "200 Example Ave, Springfield",

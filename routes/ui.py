@@ -32,6 +32,9 @@ from services.parser import (
     auto_detect_columns,
     dataframe_to_events,
     download_remote_source,
+    file_ext,
+    is_upload,
+    is_url,
     read_spreadsheet,
     read_spreadsheet_from_bytes,
 )
@@ -196,10 +199,10 @@ async def create_source_form(
     # Handle file upload
     upload_filename: Optional[str] = None
     file_bytes: Optional[bytes] = None
-    if source_type in ("excel_upload", "csv_upload"):
+    if is_upload(source_type):
         if not file or not file.filename:
             raise HTTPException(400, "File is required for upload source types")
-        ext = ".xlsx" if source_type == "excel_upload" else ".csv"
+        ext = file_ext(source_type)
         upload_filename = f"{slug}{ext}"
         dest = UPLOADS_DIR / upload_filename
         UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -212,7 +215,7 @@ async def create_source_form(
         try:
             if file_bytes:
                 df = read_spreadsheet_from_bytes(file_bytes, source_type)
-            elif source_type in ("excel_url", "csv_url") and source_url:
+            elif is_url(source_type) and source_url:
                 tmp = download_remote_source(source_url, source_type, slug)
                 df = read_spreadsheet(tmp, source_type)
             else:
@@ -296,7 +299,7 @@ async def update_source_form(
     upload_filename: Optional[str] = None
     if file and file.filename:
         slug = slugify(name)
-        ext = ".xlsx" if source_type in ("excel_upload", "excel_url") else ".csv"
+        ext = file_ext(source_type)
         upload_filename = f"{slug}{ext}"
         dest = UPLOADS_DIR / upload_filename
         with open(dest, "wb") as f:
@@ -439,10 +442,10 @@ async def preview_events(
         events: List[Dict[str, Any]] = []
         mapping: Dict[str, Optional[str]] = {}
 
-        if source_type in ("excel_upload", "csv_upload") and file and file.filename:
+        if is_upload(source_type) and file and file.filename:
             data = await file.read()
             df = read_spreadsheet_from_bytes(data, source_type, file.filename)
-        elif source_type in ("excel_url", "csv_url") and source_url:
+        elif is_url(source_type) and source_url:
             file_path = download_remote_source(source_url, source_type, "_preview")
             df = read_spreadsheet(file_path, source_type)
             # Clean up preview file

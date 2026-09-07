@@ -16,6 +16,30 @@ from config import UPLOADS_DIR
 from models import EventData
 
 
+def is_upload(source_type: str) -> bool:
+    return source_type.endswith("_upload")
+
+
+def is_url(source_type: str) -> bool:
+    return source_type.endswith("_url")
+
+
+def is_pdf(source_type: str) -> bool:
+    return source_type.startswith("pdf_")
+
+
+def is_excel(source_type: str) -> bool:
+    return source_type.startswith("excel_")
+
+
+def file_ext(source_type: str) -> str:
+    if is_excel(source_type):
+        return ".xlsx"
+    if is_pdf(source_type):
+        return ".pdf"
+    return ".csv"
+
+
 # ---------------------------------------------------------------------------
 # Known column name patterns for auto-detection
 # ---------------------------------------------------------------------------
@@ -86,8 +110,11 @@ def auto_detect_columns(columns: List[str]) -> Dict[str, Optional[str]]:
 # ---------------------------------------------------------------------------
 
 def read_spreadsheet(file_path: Path, source_type: str) -> pd.DataFrame:
-    """Read an Excel or CSV file into a DataFrame."""
-    if source_type in ("excel_upload", "excel_url"):
+    """Read an Excel, CSV, or PDF file into a DataFrame."""
+    if is_pdf(source_type):
+        from services.pdf import pdf_to_dataframe
+        return pdf_to_dataframe(file_path.read_bytes())
+    if is_excel(source_type):
         df = pd.read_excel(file_path, engine="openpyxl")
     else:
         # Try common encodings
@@ -107,8 +134,11 @@ def read_spreadsheet(file_path: Path, source_type: str) -> pd.DataFrame:
 
 def read_spreadsheet_from_bytes(data: bytes, source_type: str, filename: str = "") -> pd.DataFrame:
     """Read spreadsheet from raw bytes (for preview before saving)."""
+    if is_pdf(source_type) or (filename and filename.lower().endswith(".pdf")):
+        from services.pdf import pdf_to_dataframe
+        return pdf_to_dataframe(data)
     buf = io.BytesIO(data)
-    if source_type in ("excel_upload", "excel_url"):
+    if is_excel(source_type):
         df = pd.read_excel(buf, engine="openpyxl")
     else:
         text = data.decode("utf-8", errors="replace")
@@ -122,9 +152,8 @@ def read_spreadsheet_from_bytes(data: bytes, source_type: str, filename: str = "
 # ---------------------------------------------------------------------------
 
 def download_remote_source(url: str, source_type: str, slug: str) -> Path:
-    """Download a remote Excel/CSV file and store it in uploads dir."""
-    ext = ".xlsx" if source_type == "excel_url" else ".csv"
-    dest = UPLOADS_DIR / f"{slug}{ext}"
+    """Download a remote Excel/CSV/PDF file and store it in uploads dir."""
+    dest = UPLOADS_DIR / f"{slug}{file_ext(source_type)}"
 
     with httpx.Client(follow_redirects=True, timeout=60.0) as client:
         resp = client.get(url)
