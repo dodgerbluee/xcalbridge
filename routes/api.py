@@ -20,6 +20,7 @@ from database import (
     update_source,
 )
 from models import SourceCreate, SourceUpdate, _normalize_year, build_calendar_name
+from services.parser import file_ext, is_upload, is_url
 from services.sync import delete_source_files, slugify, sync_source
 
 logger = logging.getLogger(__name__)
@@ -67,10 +68,10 @@ async def api_create_source(
 
     # Handle file upload
     upload_filename: Optional[str] = None
-    if source_type in ("excel_upload", "csv_upload"):
+    if is_upload(source_type):
         if not file or not file.filename:
             raise HTTPException(400, "File is required for upload source types")
-        ext = ".xlsx" if source_type == "excel_upload" else ".csv"
+        ext = file_ext(source_type)
         upload_filename = f"{slug}{ext}"
         dest = UPLOADS_DIR / upload_filename
         UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -137,7 +138,7 @@ async def api_update_source(
     effective_type = source_type or existing.source_type
     if file and file.filename:
         new_slug = slugify(name or existing.name)
-        ext = ".xlsx" if effective_type in ("excel_upload", "excel_url") else ".csv"
+        ext = file_ext(effective_type)
         upload_filename = f"{new_slug}{ext}"
         dest = UPLOADS_DIR / upload_filename
         with open(dest, "wb") as f:
@@ -245,10 +246,10 @@ async def api_ai_suggest(
 
     try:
         # Parse the spreadsheet to get columns and sample data
-        if source_type in ("excel_upload", "csv_upload") and file and file.filename:
+        if is_upload(source_type) and file and file.filename:
             data = await file.read()
             df = read_spreadsheet_from_bytes(data, source_type, file.filename)
-        elif source_type in ("excel_url", "csv_url") and source_url:
+        elif is_url(source_type) and source_url:
             file_path = download_remote_source(source_url, source_type, "_ai_preview")
             df = read_spreadsheet(file_path, source_type)
             file_path.unlink(missing_ok=True)

@@ -72,7 +72,7 @@ class ColumnMapping(BaseModel):
 
 class SourceCreate(BaseModel):
     name: str
-    source_type: str  # excel_upload, excel_url, csv_upload, csv_url
+    source_type: str  # excel_upload, excel_url, csv_upload, csv_url, pdf_upload, pdf_url
     source_url: Optional[str] = None
     column_mapping: Dict[str, Optional[str]] = Field(default_factory=dict)
     kid_name: Optional[str] = None
@@ -127,6 +127,8 @@ class Source(BaseModel):
             "excel_url": "Excel URL",
             "csv_upload": "CSV Upload",
             "csv_url": "CSV URL",
+            "pdf_upload": "PDF Upload",
+            "pdf_url": "PDF URL",
         }.get(self.source_type, self.source_type)
 
     @property

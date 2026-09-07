@@ -69,7 +69,7 @@ def sync_source(source: Source) -> None:
 
     try:
         # Step 1: Determine file path
-        if source.source_type in ("excel_url", "csv_url"):
+        if source.source_type in ("excel_url", "csv_url", "pdf_url"):
             if not source.source_url:
                 raise ValueError("Source URL is required for URL-type sources")
             file_path = download_remote_source(

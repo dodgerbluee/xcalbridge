@@ -79,11 +79,17 @@
             <option value="csv_upload" {% if source and source.source_type == 'csv_upload' %}selected{% endif %}>
                 CSV Upload
             </option>
+            <option value="pdf_upload" {% if source and source.source_type == 'pdf_upload' %}selected{% endif %}>
+                PDF Upload (.pdf)
+            </option>
             <option value="excel_url" {% if source and source.source_type == 'excel_url' %}selected{% endif %}>
                 Excel URL
             </option>
             <option value="csv_url" {% if source and source.source_type == 'csv_url' %}selected{% endif %}>
                 CSV URL
+            </option>
+            <option value="pdf_url" {% if source and source.source_type == 'pdf_url' %}selected{% endif %}>
+                PDF URL
             </option>
         </select>
     </label>
@@ -106,7 +112,7 @@
             <small>(Current: {{ source.upload_filename }})</small>
             {% endif %}
             <input type="file" id="file" name="file"
-                   accept=".xlsx,.csv,.xls">
+                   accept=".xlsx,.csv,.xls,.pdf">
         </label>
     </div>
 
@@ -256,8 +262,8 @@ function toggleSourceFields() {
     const urlField = document.getElementById('url-field');
     const fileField = document.getElementById('file-field');
 
-    urlField.style.display = ['excel_url', 'csv_url'].includes(sourceType) ? 'block' : 'none';
-    fileField.style.display = ['excel_upload', 'csv_upload'].includes(sourceType) ? 'block' : 'none';
+    urlField.style.display = ['excel_url', 'csv_url', 'pdf_url'].includes(sourceType) ? 'block' : 'none';
+    fileField.style.display = ['excel_upload', 'csv_upload', 'pdf_upload'].includes(sourceType) ? 'block' : 'none';
 }
 
 function appendSourcePayload(formData) {
@@ -275,7 +281,7 @@ function appendSourcePayload(formData) {
         if (el && el.value) formData.append(id, el.value);
     });
 
-    if (['excel_url', 'csv_url'].includes(sourceType)) {
+    if (['excel_url', 'csv_url', 'pdf_url'].includes(sourceType)) {
         const url = document.getElementById('source_url').value;
         if (!url) {
             alert('Please enter a source URL');
