@@ -84,7 +84,7 @@ The first command shows who has an account and who is an admin. The second sets 
 
 Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
 
-The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
+The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account before has its own limit, so a stranger cannot keep its owner out. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
 
 ```yaml
     environment:

@@ -170,7 +170,10 @@ def _migrate_sources(conn: sqlite3.Connection) -> None:
 
 
 def _back_up(target: int) -> None:
-    """Copy the database aside before an upgrade changes it."""
+    """Copy the database aside before an upgrade changes it.
+
+    If the upgrade fails and is tried again, the first copy stays: it is the one from before.
+    """
     copy = DB_PATH.with_name(f"{DB_PATH.name}.before-v{target}")
     if copy.exists():
         return
@@ -180,6 +183,9 @@ def _back_up(target: int) -> None:
         conn.commit()
         conn.execute("VACUUM INTO ?", (str(partial),))
     os.chmod(partial, 0o600)
+    # Only a complete copy that is safely on the disk gets the real name
+    with open(partial, "rb+") as f:
+        os.fsync(f.fileno())
     os.replace(partial, copy)
     logger.info("Saved a copy of the database as %s", copy.name)
 

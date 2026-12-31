@@ -24,6 +24,7 @@ from PIL import Image, ImageDraw
 from tests.base import CSV, AppTest
 
 import config
+import database
 from database import connect, get_setting, init_db, list_sources, update_settings
 from services import excel, fetch, logs, scheduler, sync, venues
 from services.errors import UserError
@@ -445,6 +446,42 @@ class UpgradeTests(AppTest):
         self.assertEqual(copy.execute("SELECT name FROM sources").fetchall(), [("Old League",)])
         self.assertEqual(copy.execute("PRAGMA user_version").fetchone(), (0,))
         copy.close()
+
+
+class FailedUpgradeTests(AppTest):
+    def setUp(self):
+        super().setUp()
+        for name in ("db.sqlite", "db.sqlite-wal", "db.sqlite-shm"):
+            (self.data / name).unlink(missing_ok=True)
+        conn = sqlite3.connect(self.data / "db.sqlite")
+        conn.executescript(OLD_SCHEMA)
+        conn.close()
+        self.copy = self.data / "db.sqlite.before-v2"
+
+    def test_the_first_copy_survives_an_upgrade_that_keeps_failing(self):
+        broken = [database._MIGRATIONS[0], database._MIGRATIONS[1] + "INSERT INTO nowhere VALUES (1);"]
+        with mock.patch("database._MIGRATIONS", broken):
+            for _ in range(3):
+                with self.assertRaises(sqlite3.OperationalError):
+                    init_db()
+                conn = sqlite3.connect(self.copy)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (0,))
+                self.assertEqual(conn.execute("SELECT name FROM sources").fetchall(), [("Old League",)])
+                conn.close()
+        init_db()
+        self.assertEqual(self.source().slug, "old_league")
+
+    def test_an_interrupted_copy_does_not_pass_for_a_good_one(self):
+        partial = self.data / "db.sqlite.before-v2.tmp"
+        partial.write_bytes(b"half a cop")
+        with mock.patch("database.os.fsync", side_effect=OSError("No space left")), self.assertRaises(OSError):
+            init_db()
+        self.assertFalse(self.copy.exists())
+        with database.connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+        init_db()
+        self.assertFalse(partial.exists())
+        self.assertTrue(self.copy.exists())
 
 
 class BackgroundTests(AppTest):

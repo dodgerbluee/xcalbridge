@@ -259,6 +259,37 @@ class SignInTests(AppTest):
         self.attempt("robin", "wrong")
         self.assertEqual(self.attempt("robin", PASSWORD).status_code, 429)
 
+    def test_a_stranger_cannot_keep_the_owner_out(self):
+        """Even from the owner's own address, which everyone behind an unknown proxy shares."""
+        def owner(username, password):
+            return self.send("POST", "/sign-in", known, data={"username": username, "password": password})
+
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+        known = self.signed_in("robin")
+        self.send("POST", "/sign-out", known)
+        for _ in range(11):
+            self.attempt("robin", "wrong")
+        self.assertEqual(self.attempt("robin", PASSWORD).status_code, 429)
+        self.assertEqual(owner("robin", PASSWORD).status_code, 200)
+        # It is no way around the limit: not for another account, a made-up cookie or this browser itself
+        for _ in range(10):
+            self.attempt("sam", "wrong")
+        self.assertEqual(owner("sam", PASSWORD).status_code, 429)
+        fake = TestClient(main.app, cookies={"xcalbridge_device": "a." + "0" * 64})
+        self.assertEqual(self.send("POST", "/sign-in", fake, data={"username": "robin", "password": PASSWORD}).status_code, 429)
+        for _ in range(10):
+            owner("robin", "wrong")
+        self.assertEqual(owner("robin", PASSWORD).status_code, 429)
+
+    def test_long_values_are_refused_before_anything_is_kept(self):
+        for path in ("/sign-in", "/setup", "/invite/x"):
+            for data in ({"username": "a" * 70_000}, {"username": "robin", "password": "a" * 70_000}):
+                answer = self.send("POST", path, TestClient(main.app), data=data)
+                self.assertEqual(answer.status_code, 413, path)
+        self.assertEqual(accounts._failures, {})
+        self.attempt("a" * 60_000, "wrong")
+        self.assertLess(max(len(key[1]) for key in accounts._failures), 100)
+
     def test_junk_neither_resets_nor_fills_the_counters(self):
         def guess(username, password, address):
             try:

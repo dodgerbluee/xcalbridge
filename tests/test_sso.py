@@ -331,6 +331,29 @@ class SsoTests(AppTest):
         self.assertEqual(self.configure(client_secret="").json()["field"], "client_secret")
         self.set_up()
 
+    def test_a_damaged_key_is_never_used(self):
+        key = DATA_DIR / "secret.key"
+        self.set_up()
+        self.assertEqual(len(key.read_bytes()), 32)
+        self.assertEqual([path.name for path in DATA_DIR.glob("secret.key*")], ["secret.key"])
+        stored = vault.seal("x", "sso")
+        for damage in (b"", b"short"):
+            key.write_bytes(damage)
+            self.assertIsNone(vault.unseal(stored, "sso"))
+            self.assertEqual(TestClient(main.app).get("/sign-in").status_code, 200)
+            self.signed_in("robin")
+        # Someone may still restore a key that is damaged, so it is not replaced. An empty file never was one.
+        self.assertIn("damaged", self.configure().json()["detail"])
+        self.assertEqual(key.read_bytes(), b"short")
+        key.write_bytes(b"")
+        self.set_up()
+        self.assertEqual(len(key.read_bytes()), 32)
+
+    def test_a_key_that_was_not_written_in_full_leaves_nothing(self):
+        with mock.patch("services.vault.os.fsync", side_effect=OSError("No space left")), self.assertRaises(OSError):
+            vault.seal("x", "sso")
+        self.assertEqual(list(DATA_DIR.glob("secret.key*")), [])
+
     def test_what_testing_reports(self):
         def reported(**changes):
             return self.configure("/admin/sign-in/sso/try", **changes).json()
