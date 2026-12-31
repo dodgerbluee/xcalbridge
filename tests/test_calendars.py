@@ -136,7 +136,10 @@ class PageTests(AppTest):
         self.assertNotIn("<img", page.text)
 
     def test_version_and_export(self):
-        self.assertIn(f"Version {config.VERSION}", self.client.get("/").text)
+        page = self.client.get("/").text
+        self.assertIn(f'aria-label="Version {config.VERSION}, release notes">{config.VERSION}<svg', page)
+        self.assertIn(f'href="{config.SOURCE_URL}/releases"', page)
+        self.assertIn(f'href="{config.SOURCE_URL}" target="_blank" rel="noopener noreferrer" aria-label="xCalBridge on GitHub"', page)
         self.add_calendar()
         exported = self.client.get("/settings/export").json()
         self.assertEqual(len(exported["calendars"][0]["events"]), 2)
