@@ -4,3 +4,5 @@ Bundled third-party files keep their own licences:
 
 - Pico CSS 2.1.1 (static/vendor/pico.min.css): licenses/pico-css.txt
 - Lucide icons (templates/icons.html, static/icon.svg): licenses/lucide.txt
+- Figtree font (static/fonts/): licenses/figtree.txt
+- Radix colour scales (static/tokens.css): licenses/radix-themes.txt
