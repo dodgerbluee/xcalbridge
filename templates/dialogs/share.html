@@ -1,0 +1,29 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Share " ~ source.name, "/sources/%d/share"|format(source.id), "Save sharing", "regular", "Only you and the people here see this calendar. Its feed address works for anyone who has it.") %}
+<div class="fields">
+    {{ ui.field("username", "Username", hint="Of someone who has an account here.", extra='autocapitalize="none" spellcheck="false" maxlength="64"') }}
+    <div class="field">
+        <label for="f-access">Access</label>
+        <select id="f-access" name="access" aria-describedby="h-access">
+            <option value="view">Can view</option>
+            <option value="edit">Can edit</option>
+        </select>
+        <small id="h-access">Viewing shows the events and the feed address. Editing also allows changes and syncing.</small>
+    </div>
+</div>
+{% if people %}
+<section class="rows" aria-label="Shared with">
+    {% for person in people %}
+    {% call ui.row(person.username) %}
+    <select name="person-{{ person.id }}" id="person-{{ person.id }}" aria-label="What {{ person.username }} can do">
+        <option value="view" {% if not person.can_edit %}selected{% endif %}>Can view</option>
+        <option value="edit" {% if person.can_edit %}selected{% endif %}>Can edit</option>
+        <option value="remove">Remove</option>
+    </select>
+    {% endcall %}
+    {% endfor %}
+</section>
+{% else %}
+<p class="muted">Not shared with anyone yet.</p>
+{% endif %}
+{% endcall %}

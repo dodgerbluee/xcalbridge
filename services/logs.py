@@ -18,10 +18,14 @@ class _Buffer(logging.Handler):
         self._ids = count(1)
 
     def emit(self, record: logging.LogRecord) -> None:
+        """Calendars are private, also from admins, so what a schedule may be quoted in stays out.
+
+        A message with `extra=shown(...)` appears here as that text. The server's own log has everything.
+        """
         try:
-            message = record.getMessage()
+            message = getattr(record, "shown", None) or record.getMessage()
             if record.exc_info and record.exc_info[1]:
-                message += f" ({type(record.exc_info[1]).__name__}: {record.exc_info[1]})"
+                message += f" ({type(record.exc_info[1]).__name__})"
             self.entries.append({
                 "id": next(self._ids),
                 "time": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="seconds"),
@@ -35,6 +39,11 @@ class _Buffer(logging.Handler):
 
 
 _buffer = _Buffer(500)
+
+
+def shown(text: str) -> Dict[str, str]:
+    """For `extra`, when the message itself is not for Admin > Logs."""
+    return {"shown": text}
 
 
 def install() -> None:

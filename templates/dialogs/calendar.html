@@ -1,5 +1,5 @@
 {% import "macros.html" as ui %}
-{% set removal = {"title": "Delete " ~ source.name ~ "?", "text": "Its events and its feed address go away, and calendar apps that subscribe to it stop getting updates. This cannot be undone.", "action": "Delete calendar", "url": "/sources/%d"|format(source.id)} if source else None %}
+{% set removal = {"title": "Delete " ~ source.name ~ "?", "text": "Its events and its feed address go away, and calendar apps that subscribe to it stop getting updates. This cannot be undone.", "action": "Delete calendar", "url": "/sources/%d"|format(source.id)} if source and source.access == "own" else None %}
 {% call ui.dialog("Edit calendar" if source else "Add calendar", "/sources/%d/update"|format(source.id) if source else "/sources/create", "Save calendar" if source else "Add calendar", "wide", delete=removal) %}
 <div data-calendar data-edited="{{ 'true' if source and source.events_edited else 'false' }}">
     <input type="hidden" name="events_json">

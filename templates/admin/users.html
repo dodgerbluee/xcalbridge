@@ -13,8 +13,8 @@
     <li><button type="button" class="person" id="user-{{ person.id }}" data-dialog="/admin/users/{{ person.id }}/edit">
         {{ ui.avatar(person) }}
         <span class="row-text">
-            <strong>{{ person.name }}</strong>
-            <small>{{ person.username }} · Last sign-in {{ person.last_sign_in|when }}</small>
+            <strong>{{ person.username }}</strong>
+            <small>{% if person.name != person.username %}{{ person.name }} · {% endif %}Last sign-in {{ person.last_sign_in|when }}</small>
         </span>
         <span class="badges">
             {% if person.is_admin %}<span class="badge">Instance admin</span>{% endif %}

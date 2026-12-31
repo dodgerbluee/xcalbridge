@@ -71,7 +71,7 @@ class User:
 
     @property
     def initial(self) -> str:
-        return self.name[:1].upper()
+        return self.username[:1].upper()
 
 
 @dataclass(frozen=True)
@@ -231,6 +231,8 @@ def create_user(name: str, username: str, email: str, password: str,
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (username, name, clean_email, hashed, int(is_admin or first), now),
             ).lastrowid
+            if first:  # what was added before there were accounts
+                conn.execute("UPDATE sources SET owner_id = ? WHERE owner_id IS NULL", (user_id,))
     except sqlite3.IntegrityError:
         raise AccountError("That username is taken.", "username") from None
     user = get_user(user_id or 0)
@@ -285,11 +287,34 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
         raise AccountError("That username is taken.", "username") from None
 
 
-def delete_user(user_id: int) -> None:
+def owns_calendars(user_id: int) -> bool:
+    with connect() as conn:
+        return conn.execute("SELECT 1 FROM sources WHERE owner_id = ? LIMIT 1", (user_id,)).fetchone() is not None
+
+
+def _delete(conn: sqlite3.Connection, user_id: int, problem: str) -> None:
+    """Never with their calendars, which people subscribe to."""
+    if conn.execute("SELECT 1 FROM sources WHERE owner_id = ? LIMIT 1", (user_id,)).fetchone():
+        raise AccountError(problem, "new_owner")
+    _block_identity(conn, user_id)
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    _keep_an_admin(conn)
+
+
+def delete_user(user_id: int, new_owner: int = 0) -> None:
+    """Delete someone. Calendars they still have go to `new_owner`, and stay shared with the same people.
+
+    The caller asks for the admin's password before giving someone's calendars away.
+    """
     with connect(immediate=True) as conn:
-        _block_identity(conn, user_id)
-        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-        _keep_an_admin(conn)
+        if new_owner:
+            if new_owner == user_id or not conn.execute(
+                    "SELECT 1 FROM users WHERE id = ? AND disabled = 0", (new_owner,)).fetchone():
+                raise AccountError("Choose someone else who can sign in.", "new_owner")
+            conn.execute("DELETE FROM shares WHERE user_id = ? AND source_id IN "
+                         "(SELECT id FROM sources WHERE owner_id = ?)", (new_owner, user_id))
+            conn.execute("UPDATE sources SET owner_id = ? WHERE owner_id = ?", (new_owner, user_id))
+        _delete(conn, user_id, "This person still has calendars. Choose who gets them first.")
 
 
 def disconnect_sso(user_id: int) -> None:
@@ -356,9 +381,8 @@ def change_password(user: User, current_password: str, password: str, session: S
 def delete_own_account(user: User, current_password: str, session: Session) -> None:
     confirm_password(user, current_password, session)
     with connect(immediate=True) as conn:
-        _block_identity(conn, user.id)
-        conn.execute("DELETE FROM users WHERE id = ?", (user.id,))
-        _keep_an_admin(conn)
+        _delete(conn, user.id, "You still have calendars. Delete them first, or ask an admin to delete your account "
+                               "and give them to someone else.")
 
 
 def reset_password(username: str, password: str) -> None:
@@ -378,7 +402,7 @@ def reset_password(username: str, password: str) -> None:
 # ---------------------------------------------------------------------------
 
 _WINDOW = 15 * 60
-_LIMITS = {"account": 10, "address": 100, "known": 30, "invite": 5}
+_LIMITS = {"account": 10, "address": 100, "known": 30, "invite": 5, "lookup": 20}
 _Key = Tuple[str, str]
 # Only what took a hash is kept, such as a wrong password, so junk cannot fill this up.
 # Nothing but time removes one: a correct sign-in must not hand out new guesses.
@@ -450,6 +474,20 @@ def _refuse_if_limited(keys: List[_Key]) -> Dict[_Key, int]:
     return failed
 
 
+def find_by_name(username: str, asked_by: User) -> User:
+    """Who to share with. Nobody gets a list of the people here, so wrong names are limited like passwords."""
+    key = ("lookup", str(asked_by.id))
+    with _attempts:
+        _refuse_if_limited([key])
+        with connect() as conn:
+            row = conn.execute(_PEOPLE + "WHERE users.username = ? AND users.disabled = 0",
+                               (username.strip()[:MAX_USERNAME + 1],)).fetchone()
+        if not row:
+            _failures[key] = [*_failures.get(key, []), time.monotonic()]
+            raise AccountError("Nobody here has that username. Ask them how it is spelled.", "username")
+    return _user(row)
+
+
 # Checked when the username is unknown, so the answer takes as long either way
 _NOBODY = _hasher.hash(secrets.token_hex())
 
@@ -477,7 +515,7 @@ def _known_device(cookie: str, row: sqlite3.Row) -> str:
     return device if int(issued) > time.time() - DEVICE_SECONDS else ""
 
 
-def authenticate(username: str, password: str, address: str, device_cookie: str = "") -> User:
+def authenticate(username: str, password: str, address: str, device_cookie: str = "", rehash: bool = True) -> User:
     username = username.strip()
     with connect() as conn:
         row = conn.execute(_PEOPLE + "WHERE users.username = ?", (username[:MAX_USERNAME + 1],)).fetchone()
@@ -490,7 +528,7 @@ def authenticate(username: str, password: str, address: str, device_cookie: str 
         correct = _matches((row and row["password_hash"]) or _NOBODY, password)
         if not row or not correct or row["disabled"]:
             raise AccountError("That username and password don't match.")
-        if _hasher.check_needs_rehash(row["password_hash"]):
+        if rehash and _hasher.check_needs_rehash(row["password_hash"]):
             with _slots:
                 hashed = _hasher.hash(password)
             with connect() as conn:
