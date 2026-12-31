@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from datetime import time as clock
 from http.server import BaseHTTPRequestHandler
@@ -26,7 +27,7 @@ from tests.base import CSV, AppTest
 import config
 import database
 from database import connect, get_setting, init_db, list_sources, update_settings
-from services import excel, fetch, logs, scheduler, sync, venues
+from services import excel, fetch, ics_generator, logs, scheduler, sync, transfer, venues
 from services.errors import UserError
 from services.parser import read_spreadsheet_from_bytes
 
@@ -256,6 +257,48 @@ class UploadTests(AppTest):
             self.assertIn("too large", self.refused(buffer.getvalue(), "pdf_upload"))
 
 
+    def test_a_huge_picture_in_a_pdf_is_refused_before_it_is_unpacked(self):
+        def pdf(kind, size, **options):
+            buffer = io.BytesIO()
+            Image.new("L", size).save(buffer, "PDF", **options)
+            return buffer.getvalue()
+
+        honest = pdf("L", (9000, 9000))
+        self.assertLess(len(honest), 2_000_000)
+        lying = re.sub(rb"/(Width|Height) 9000", rb"/\1 90", honest)
+        self.assertNotEqual(lying, honest)
+        with mock.patch("PIL.ImageFile.ImageFile.load", side_effect=AssertionError("unpacked")):
+            self.assertIn("too large", self.refused(honest, "pdf_upload"))
+            with self.assertRaises(Image.DecompressionBombError):
+                read_spreadsheet_from_bytes(lying, "pdf_upload")
+
+    def test_one_schedule_is_read_at_a_time(self):
+        running, most, gate = [], [], threading.Event()
+
+        def slow(data, source_type):
+            running.append(1)
+            most.append(len(running))
+            gate.wait(20)
+            running.pop()
+
+        def outcome(wait):
+            try:
+                read_spreadsheet_from_bytes(CSV, "csv_upload", wait)
+                return 200
+            except UserError as exc:
+                return exc.status
+
+        with mock.patch("services.parser._read", slow), ThreadPoolExecutor(12) as pool:
+            work = [pool.submit(outcome, False) for _ in range(10)]
+            deadline = time.monotonic() + 10
+            while sum(job.done() for job in work) < 5 and time.monotonic() < deadline:
+                time.sleep(.01)
+            sync_job = pool.submit(outcome, True)  # a background sync waits instead
+            self.assertEqual([job.result() for job in work if job.done()], [429] * 5)
+            gate.set()
+        self.assertEqual((max(most), sync_job.result()), (1, 200))
+
+
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/away":
@@ -361,11 +404,29 @@ class ImportTests(AppTest):
         good = self.client.get("/settings/export").json()["calendars"][0]
         good["slug"] = "other"
         bad = [{"slug": "../evil"}, {"slug": "a\n"}, {"source_type": "exe"}, {"events": [{"event_name": "x", "date": "soon"}]},
-               {"source_type": "csv_url", "source_url": "file:///etc/passwd"}, {"default_duration_minutes": 0}, {"name": ""}]
+               {"source_type": "csv_url", "source_url": "file:///etc/passwd"}, {"default_duration_minutes": 0}, {"name": ""},
+               {"events": [{"event_name": "x", "date": "9999-12-31"}]},
+               {"events": [{"event_name": "x", "date": "9999-12-31", "start_time": "23:00"}]}]
         for data in [b"", b"[]", b"{}", b"\xff", b"[" * 100_000, *({"calendars": [good, {**good, **change}]} for change in bad)]:
             answer = self.bring(data)
             self.assertEqual(answer.status_code, 400, data)
         self.assertEqual(len(list_sources()), 1)
+        self.assertEqual([path.name for path in config.FEEDS_DIR.iterdir()], ["billy_soccer_spring_27.ics"])
+
+    def test_a_failure_halfway_leaves_nothing(self):
+        self.add_calendar()
+        one = self.client.get("/settings/export").json()["calendars"][0]
+        first, second = {**one, "slug": "first"}, {**one, "slug": "second"}
+        real = ics_generator.generate_ics
+
+        def full_disk(events, source_id, name, slug, **kwargs):
+            if slug == "second":
+                raise OSError("No space left on device")
+            return real(events, source_id, name, slug, **kwargs)
+
+        with mock.patch("services.ics_generator.generate_ics", full_disk), self.assertRaises(OSError):
+            transfer.import_calendars(json.dumps({"calendars": [first, second]}).encode())
+        self.assertEqual([source.slug for source in list_sources()], ["billy_soccer_spring_27"])
         self.assertEqual([path.name for path in config.FEEDS_DIR.iterdir()], ["billy_soccer_spring_27.ics"])
 
 
@@ -397,7 +458,8 @@ class LinkTests(AppTest):
 
     def test_other_ways_to_write_those_addresses(self):
         never = ["100.100.100.200", "fd00:ec2::254", "168.63.129.16", "192.0.0.192", "fd20:ce::254", "fe80::1",
-                 "64:ff9b::a9fe:a9fe", "::169.254.169.254", "::ffff:100.100.100.200", "2002:a9fe:a9fe::1"]
+                 "64:ff9b::a9fe:a9fe", "::169.254.169.254", "::ffff:100.100.100.200", "2002:a9fe:a9fe::1",
+                 "::ffff:0:169.254.169.254", "::ffff:0:10.0.0.1", "::ffff:0:8.8.8.8"]
         private = ["fec0::1", "64:ff9b::a00:1", "::10.0.0.1", "::7f00:1", "2002:a00:1::1", "fd12::1", "::1"]
         for address in never:
             for allowed in (True, False):

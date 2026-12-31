@@ -39,6 +39,8 @@ _Address = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 _METADATA = {ipaddress.ip_address(text) for text in (
     "100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254", "fd20:ce::254")}
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# Another way to write an IPv4 address, ::ffff:0:a.b.c.d, which no schedule link needs
+_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 
 
@@ -61,6 +63,7 @@ def _meanings(address: _Address) -> List[_Address]:
 def _check_address(text: str, allow_private: bool) -> None:
     addresses = _meanings(ipaddress.ip_address(text.split("%")[0]))
     if any(address in _METADATA or address.is_link_local or address.is_multicast or address.is_unspecified
+           or address in _TRANSLATED
            for address in addresses):
         raise FetchError("That link points to an address this app never opens.")
     if not allow_private and any(not address.is_global or getattr(address, "is_site_local", False)

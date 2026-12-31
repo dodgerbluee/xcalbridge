@@ -18,6 +18,7 @@ from config import MAX_IMAGE_PIXELS, MAX_PDF_PAGES
 from services.errors import UserError
 
 _OCR_SECONDS = 60
+_OCR_PIXELS = 16_000_000
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,11 @@ def _normalize_ocr(text: str) -> str:
     return text
 
 
+def _check_pixels(width: int, height: int) -> None:
+    if width * height > MAX_IMAGE_PIXELS:
+        raise UserError("A page in this PDF is too large to read.")
+
+
 def _ocr_image(image: Any) -> str:
     try:
         import pytesseract
@@ -71,12 +77,12 @@ def _ocr_image(image: Any) -> str:
     if not isinstance(image, Image.Image):
         image = Image.open(io.BytesIO(image))
     pixels = image.width * image.height
-    if pixels > MAX_IMAGE_PIXELS:
-        raise UserError("A page in this PDF is too large to read.")
-    # Small scans read better at twice the size. Large ones only use more memory.
-    scale = 2 if pixels <= MAX_IMAGE_PIXELS // 4 else 1
-    big = image.resize((image.width * scale, image.height * scale), Image.Resampling.LANCZOS)
-    gray = ImageOps.grayscale(big)
+    _check_pixels(image.width, image.height)
+    # Small scans read better at twice the size. Large ones only use more memory, so they shrink.
+    scale = min(2, (_OCR_PIXELS / pixels) ** .5)
+    gray = ImageOps.grayscale(image)
+    image.close()
+    gray = gray.resize((max(1, int(gray.width * scale)), max(1, int(gray.height * scale))), Image.Resampling.LANCZOS)
     gray = ImageEnhance.Contrast(gray).enhance(2.0)
     try:
         return pytesseract.image_to_string(gray, config="--psm 6", timeout=_OCR_SECONDS)
@@ -109,12 +115,20 @@ def _extract_native(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
 
 
 def _extract_ocr(data: bytes) -> str:
+    from PIL import Image
     from pypdf import PdfReader
+    from pypdf.generic import DictionaryObject
+
+    # The file may lie about the size. Pillow refuses twice this many before it unpacks a picture.
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS // 2
 
     reader = PdfReader(io.BytesIO(data))
     chunks: List[str] = []
     for page in reader.pages:
         for image in page.images:
+            declared = image.indirect_reference.get_object() if image.indirect_reference else None
+            if isinstance(declared, DictionaryObject):  # before anything is unpacked
+                _check_pixels(int(declared.get("/Width", 0)), int(declared.get("/Height", 0)))
             chunks.append(_ocr_image(image.data))
     return "\n".join(chunks)
 

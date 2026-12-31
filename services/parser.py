@@ -16,6 +16,7 @@ from config import MAX_COLUMNS, MAX_ROWS, MAX_UNPACKED_SIZE
 from models import EventData
 from services.errors import UserError
 from services.excel import TOO_LARGE, read_excel
+from services.turns import Turns
 
 
 def is_upload(source_type: str) -> bool:
@@ -153,14 +154,23 @@ def _read_csv(data: bytes) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def read_spreadsheet(file_path: Path, source_type: str) -> pd.DataFrame:
+# A large sheet or a scanned page takes hundreds of megabytes while it is read
+_turns = Turns(waiting=4)
+
+
+def read_spreadsheet(file_path: Path, source_type: str, wait: bool = False) -> pd.DataFrame:
     """Read an Excel, CSV, or PDF file into a DataFrame."""
-    return read_spreadsheet_from_bytes(file_path.read_bytes(), source_type)
+    return read_spreadsheet_from_bytes(file_path.read_bytes(), source_type, wait)
 
 
-def read_spreadsheet_from_bytes(data: bytes, source_type: str) -> pd.DataFrame:
+def read_spreadsheet_from_bytes(data: bytes, source_type: str, wait: bool = False) -> pd.DataFrame:
     """Read an Excel, CSV, or PDF file from raw bytes."""
     check_file(data, source_type)
+    with _turns.take(wait):
+        return _read(data, source_type)
+
+
+def _read(data: bytes, source_type: str) -> pd.DataFrame:
     if is_pdf(source_type):
         from services.pdf import pdf_to_dataframe
         df = pdf_to_dataframe(data)
@@ -178,10 +188,10 @@ def read_spreadsheet_from_bytes(data: bytes, source_type: str) -> pd.DataFrame:
 # Remote download
 # ---------------------------------------------------------------------------
 
-def read_remote_source(url: str, source_type: str) -> pd.DataFrame:
+def read_remote_source(url: str, source_type: str, wait: bool = False) -> pd.DataFrame:
     """Download a remote Excel/CSV/PDF file and read it."""
     from services.fetch import fetch
-    return read_spreadsheet_from_bytes(fetch(url), source_type)
+    return read_spreadsheet_from_bytes(fetch(url), source_type, wait)
 
 
 # ---------------------------------------------------------------------------

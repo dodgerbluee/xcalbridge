@@ -45,7 +45,7 @@ from services.parser import (
 )
 from services.sources import check_source, read_upload, save_upload
 from services.sync import delete_source_files, publish_events, slugify, start_sync
-from services.transfer import check_event_times
+from services.transfer import check_events
 from services.web import done, render
 
 logger = logging.getLogger(__name__)
@@ -110,13 +110,13 @@ def _saved_events(source: Source) -> List[Dict[str, Any]]:
     return sorted(events, key=lambda e: (e["date"], e["start_time"] or ""))
 
 
-def _edited_events(events_json: Optional[str]) -> List[EventData]:
+def _edited_events(events_json: Optional[str], duration_minutes: int) -> List[EventData]:
     """Events the person changed by hand in the preview. Empty when they changed none."""
     if not events_json or not events_json.strip():
         return []
     try:
         events = events_from_json(events_json)
-        check_event_times(events)
+        check_events(events, duration_minutes)
     except ValueError:
         raise UserError("One of the events has a date or time that can't be read.") from None
     if not events:
@@ -239,7 +239,7 @@ def create_source_form(
 ) -> Dict[str, str]:
     _check_required(kid_name, sport, season)
     source_url = check_source(source_type, source_url)
-    edited = _edited_events(events_json)
+    edited = _edited_events(events_json, default_duration_minutes or 90)
     name = _composed_calendar_name(kid_name, sport, season, year)
     slug = unique_slug(slugify(name))
     mapping = _mapping_from_form(
@@ -296,7 +296,7 @@ def update_source_form(
     existing = _source(source_id)
     _check_required(kid_name, sport, season)
     source_url = check_source(source_type, source_url)
-    edited = _edited_events(events_json)
+    edited = _edited_events(events_json, default_duration_minutes or 90)
     mapping = _mapping_from_form(
         col_event_name, col_date, col_start_time, col_end_time,
         col_location, col_description, col_home_team, col_away_team,

@@ -79,7 +79,11 @@ def set_cookie(request: Request, response: Response, user: accounts.User) -> Non
     """Sign the browser in, and remember that it belongs to this person."""
     response.set_cookie(COOKIE, accounts.start_session(user), max_age=accounts.MAX_SECONDS, path="/",
                         httponly=True, samesite="lax", secure=is_https(request))
-    response.set_cookie(DEVICE_COOKIE, accounts.device_cookie(user), max_age=365 * 24 * 3600, path="/sign-in",
+    set_device_cookie(request, response, user)
+
+
+def set_device_cookie(request: Request, response: Response, user: accounts.User) -> None:
+    response.set_cookie(DEVICE_COOKIE, accounts.device_cookie(user.id), max_age=accounts.DEVICE_SECONDS, path="/sign-in",
                         httponly=True, samesite="lax", secure=is_https(request))
 
 

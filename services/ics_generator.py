@@ -56,17 +56,13 @@ def _escape(text: str) -> str:
     return " ".join(text.split()).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
 
 
-def generate_ics(
+def build_ics(
     events: List[EventData],
     source_id: int,
     calendar_name: str,
-    slug: str,
     duration_minutes: Optional[int] = None,
-) -> Path:
-    """Generate an ICS file from a list of events and write it to disk.
-
-    Returns the path to the written .ics file.
-    """
+) -> str:
+    """Return the text of a feed. Raises ValueError or OverflowError for a date no calendar can hold."""
     cal = Calendar()
     # X-WR-CALNAME is non-standard but widely supported
     # for setting a display name on the calendar.
@@ -110,13 +106,29 @@ def generate_ics(
 
         cal.events.add(e)
 
+    return cal.serialize()
+
+
+def generate_ics(
+    events: List[EventData],
+    source_id: int,
+    calendar_name: str,
+    slug: str,
+    duration_minutes: Optional[int] = None,
+) -> Path:
+    """Generate an ICS file from a list of events and write it to disk.
+
+    Returns the path to the written .ics file.
+    """
+    text = build_ics(events, source_id, calendar_name, duration_minutes)
+
     # Replace the feed in one step, so nobody downloads half a calendar
     FEEDS_DIR.mkdir(parents=True, exist_ok=True)
     feed_path = FEEDS_DIR / f"{slug}.ics"
     handle, partial = tempfile.mkstemp(dir=FEEDS_DIR, suffix=".tmp")
     try:
         with open(handle, "w", encoding="utf-8") as f:
-            f.writelines(cal.serialize_iter())
+            f.write(text)
         os.chmod(partial, 0o644)
         os.replace(partial, feed_path)
     except BaseException:

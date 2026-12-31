@@ -14,7 +14,7 @@ from database import get_all_settings, update_settings
 from models import EVENT_DURATION_OPTIONS
 from services import accounts, ai, avatars, sso, transfer
 from services.errors import UserError
-from services.access import COOKIE, client_address, require_admin, set_attempt
+from services.access import COOKIE, require_admin, set_attempt, set_device_cookie
 from services.scheduler import reschedule_sync
 from services.sources import read_upload
 from services.sync import rewrite_feeds
@@ -196,11 +196,13 @@ def save_password(
     current_password: str = Form(""),
     new_password: str = Form(""),
     confirm_password: str = Form(""),
-) -> Dict[str, str]:
+) -> Response:
     if new_password != confirm_password:
         raise accounts.AccountError("The two passwords don't match.", "confirm_password")
     accounts.change_password(_me(request).id, current_password, new_password, request.state.session.token_hash)
-    return done("Password changed. Your other devices are signed out")
+    response = JSONResponse(done("Password changed. Your other devices are signed out"))
+    set_device_cookie(request, response, _me(request))
+    return response
 
 
 @router.post("/account/delete")
@@ -215,7 +217,7 @@ def delete_account(
 
 @router.post("/account/avatar")
 def save_avatar(request: Request, picture: UploadFile = File(...)) -> Dict[str, str]:
-    avatars.save(_me(request).id, picture.file.read(avatars.MAX_BYTES + 1))
+    avatars.save(_me(request).id, picture.file)
     return done("Picture saved")
 
 
@@ -233,7 +235,7 @@ def connect_sso(request: Request, current_password: str = Form("")) -> Response:
         raise UserError("Single sign-on is off.")
     if me.connected:
         raise UserError("This account is already connected.")
-    accounts.confirm_password(me, current_password, client_address(request))
+    accounts.confirm_password(me.id, current_password)
     return set_attempt(request, provider, link_session=request.state.session.token_hash)
 
 

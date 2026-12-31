@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import json
 import re
 import secrets
 import sqlite3
@@ -31,6 +32,7 @@ MIN_PASSWORD = 10
 MAX_PASSWORD = 1024
 IDLE_SECONDS = 12 * 3600
 MAX_SECONDS = 7 * 24 * 3600
+DEVICE_SECONDS = 90 * 24 * 3600
 
 _hasher = PasswordHasher()
 
@@ -210,7 +212,13 @@ def create_user(name: str, username: str, email: str, password: str,
     from services import invites
 
     name, username, clean_email = _check_profile(name, username, email)
-    hashed = _hash(check_password(password))
+    check_password(password)
+    with connect() as conn:  # refuse what cannot work before hashing
+        if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            raise AccountError("That username is taken.", "username")
+    if invite:
+        _count_try(("invite", _hash_token(invite)))
+    hashed = _hash(password)
     now = datetime.now(timezone.utc).isoformat()
     try:
         with connect(immediate=True) as conn:
@@ -261,6 +269,9 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
                 (name, username, clean_email, int(is_admin), int(disabled), hashed, user_id),
             )
             _keep_an_admin(conn)
+            if disabled or not is_admin:
+                # For good, so they do not come back with the role
+                conn.execute("DELETE FROM invites WHERE created_by = ?", (user_id,))
             if hashed or bool(row["is_admin"]) != is_admin or bool(row["disabled"]) != disabled:
                 conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user_id, keep_session))
     except sqlite3.IntegrityError:
@@ -282,22 +293,16 @@ def disconnect_sso(user_id: int) -> None:
         conn.execute("DELETE FROM identities WHERE user_id = ?", (user_id,))
 
 
-def confirm_password(user: User, password: str, address: str) -> None:
-    with _attempt(user.username, address):
-        _check_current(user.id, password)
+def confirm_password(user_id: int, password: str) -> None:
+    """Ask whoever is signed in for their password again. Call this outside a transaction, because it may wait.
 
-
-def _confirm_password(user_id: int, password: str) -> None:
-    """Call this outside a transaction, because it may have to wait."""
-    with _place_in_queue():
-        _check_current(user_id, password)
-
-
-def _check_current(user_id: int, password: str) -> None:
-    with connect() as conn:
-        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-    if not row or not _matches(row["password_hash"], password):
-        raise AccountError("That is not your current password.", "current_password")
+    It has its own count, so guesses on the sign-in page do not get in the way here.
+    """
+    with _attempt([("account", f"session|{user_id}")]):
+        with connect() as conn:
+            row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or not _matches(row["password_hash"], password):
+            raise AccountError("That is not your current password.", "current_password")
 
 
 def update_profile(user: User, name: str, username: str, email: str,
@@ -305,7 +310,7 @@ def update_profile(user: User, name: str, username: str, email: str,
     name, username, clean_email = _check_profile(name, username, email)
     changed = (user.username, user.email) != (username, clean_email)
     if changed and user.has_password:
-        _confirm_password(user.id, current_password)
+        confirm_password(user.id, current_password)
     try:
         with connect(immediate=True) as conn:
             if changed:
@@ -318,7 +323,7 @@ def update_profile(user: User, name: str, username: str, email: str,
 
 def change_password(user_id: int, current_password: str, password: str, keep_session: str) -> None:
     check_password(password, "new_password")
-    _confirm_password(user_id, current_password)
+    confirm_password(user_id, current_password)
     hashed = _hash(password)
     with connect(immediate=True) as conn:
         conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hashed, user_id))
@@ -328,7 +333,7 @@ def change_password(user_id: int, current_password: str, password: str, keep_ses
 def delete_own_account(user: User, current_password: str, typed_username: str = "") -> None:
     """Asks for the password, or for the username where there is no password."""
     if user.has_password:
-        _confirm_password(user.id, current_password)
+        confirm_password(user.id, current_password)
     elif typed_username.strip().lower() != user.username.lower():
         raise AccountError("That is not your username.", "typed_username")
     with connect(immediate=True) as conn:
@@ -354,9 +359,9 @@ def reset_password(username: str, password: str) -> None:
 # ---------------------------------------------------------------------------
 
 _WINDOW = 15 * 60
-_LIMITS = {"account": 10, "address": 100}
+_LIMITS = {"account": 10, "address": 100, "known": 30, "invite": 5}
 _Key = Tuple[str, str]
-# Only wrong passwords are kept, each of which took a hash, so junk cannot fill this up.
+# Only what took a hash is kept, such as a wrong password, so junk cannot fill this up.
 # Nothing but time removes one: a correct sign-in must not hand out new guesses.
 _failures: Dict[_Key, List[float]] = {}
 _checking: Dict[_Key, int] = {}
@@ -374,14 +379,11 @@ def _keys(username: str, address: str) -> List[_Key]:
 
 
 @contextmanager
-def _attempt(username: str, address: str, device: str = "") -> Iterator[None]:
+def _attempt(keys: List[_Key]) -> Iterator[None]:
     """Count a password check before it runs, so guesses sent together cannot slip past the limit.
 
     Leaving normally means the password was right. An AccountError means it was wrong.
     """
-    # Someone else at the same address, such as behind the same proxy, can use up its guesses.
-    # A browser that signed in to this account before has its own, so they cannot keep its owner out.
-    keys = [("account", f"device|{device}")] if device else _keys(username, address)
     with _attempts:
         _refuse_if_limited(keys)  # before taking a place in the queue
     with _place_in_queue():
@@ -408,6 +410,13 @@ def _attempt(username: str, address: str, device: str = "") -> Iterator[None]:
                 _attempts.notify_all()
 
 
+def _count_try(key: _Key) -> None:
+    """Count work that anyone with a link can ask for, whether it succeeds or not."""
+    with _attempts:
+        _refuse_if_limited([key])
+        _failures[key] = [*_failures.get(key, []), time.monotonic()]
+
+
 def _refuse_if_limited(keys: List[_Key]) -> Dict[_Key, int]:
     """Return how many recent failures there are. The caller holds _attempts."""
     global _tidied
@@ -426,23 +435,39 @@ def _refuse_if_limited(keys: List[_Key]) -> Dict[_Key, int]:
 _NOBODY = _hasher.hash(secrets.token_hex())
 
 
-def _device_mark(device: str, user_id: int) -> str:
-    return hmac.new(_request_secret(), f"device|{device}|{user_id}".encode(), hashlib.sha256).hexdigest()
+def _device_mark(device: str, issued: str, user_id: int, password_hash: str) -> str:
+    """Changes with the password, so a new password makes every browser unknown again."""
+    signed = json.dumps(["device", device, issued, user_id, password_hash])
+    return hmac.new(_request_secret(), signed.encode(), hashlib.sha256).hexdigest()
 
 
-def device_cookie(user: User) -> str:
+def device_cookie(user_id: int) -> str:
     """Shows that this browser signed in to this account before. It lets nobody in by itself."""
-    device = secrets.token_hex(16)
-    return f"{device}.{_device_mark(device, user.id)}"
+    with connect() as conn:
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    device, issued = secrets.token_hex(16), str(int(time.time()))
+    return f"{device}.{issued}.{_device_mark(device, issued, user_id, row['password_hash'] if row else '')}"
+
+
+def _known_device(cookie: str, row: sqlite3.Row) -> str:
+    """Which browser this is, or nothing if it is not known, or not any more."""
+    device, issued, mark = (cookie.split(".") + ["", "", ""])[:3]
+    expected = _device_mark(device, issued, row["id"], row["password_hash"])
+    if not hmac.compare_digest(mark.encode(), expected.encode()):
+        return ""
+    return device if int(issued) > time.time() - DEVICE_SECONDS else ""
 
 
 def authenticate(username: str, password: str, address: str, device_cookie: str = "") -> User:
     username = username.strip()
     with connect() as conn:
         row = conn.execute(_PEOPLE + "WHERE users.username = ?", (username[:MAX_USERNAME + 1],)).fetchone()
-    device, _, mark = device_cookie.partition(".")
-    known = bool(row) and hmac.compare_digest(mark.encode(), _device_mark(device, row["id"]).encode())
-    with _attempt(username, address, device if known else ""):
+    # Someone else at the same address, such as behind the same proxy, can use up its guesses.
+    # A browser that signed in to this account before has its own, so they cannot keep its owner out.
+    # All such browsers of one account share a limit too, so collecting their marks does not help.
+    device = _known_device(device_cookie, row) if row else ""
+    keys = [("account", f"device|{device}"), ("known", str(row["id"]))] if device else _keys(username, address)
+    with _attempt(keys):
         correct = _matches((row and row["password_hash"]) or _NOBODY, password)
         if not row or not correct or row["disabled"]:
             raise AccountError("That username and password don't match.")

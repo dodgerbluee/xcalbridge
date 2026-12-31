@@ -84,7 +84,7 @@ The first command shows who has an account and who is an admin. The second sets 
 
 Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
 
-The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account before has its own limit, so a stranger cannot keep its owner out. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
+The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account in the last 90 days, with its current password, has its own limit, so a stranger cannot keep its owner out. Such browsers share 30 wrong passwords per account. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
 
 ```yaml
     environment:
@@ -122,6 +122,7 @@ To upgrade, pull the new image and start it with the same volume. An upgrade tha
 - If you ever cannot sign in, `docker exec xcalbridge python manage.py list-users` shows the accounts, and `docker exec -it xcalbridge python manage.py reset-password USERNAME` sets a new password.
 - Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
 - The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. `/data`, `/data/feeds` and `/data/uploads` may be links to other mounted folders. No other link is followed. If the storage does not allow a new owner, the app keeps running as root and says so in its log.
+- A container with `cap_drop: ALL` cannot change owners. It works with a new folder and with one from an earlier version. If the folder was already handed over, the app does not start and its log says why. Add `user: "10001:10001"` to the service. Do not add it before the first start with a new folder, unless user 10001 may write there.
 - Schedule links no longer go through a proxy set with `HTTPS_PROXY` or `HTTP_PROXY`, because the app checks each address itself before it connects.
 
 ## API
