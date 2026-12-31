@@ -115,10 +115,12 @@ uvicorn main:app --port 8080 --reload
 
 ruff check .
 mypy main.py manage.py tests
-python -m unittest discover -s tests -t .
+python -m unittest discover -s tests
 ```
 
 It is a FastAPI app with server-rendered pages, a small script in `static/app.js` and SQLite. Build an image that shows a release number with `docker build --build-arg VERSION=1.2.3 .`; without it, the menu shows `dev`.
+
+GitHub Actions tests every pull request. Each merge to `main` publishes the image as `dev`. The "Promote to latest" workflow turns `dev` into a numbered release and `latest`.
 
 ## License
 
