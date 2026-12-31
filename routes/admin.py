@@ -72,12 +72,16 @@ def admin_page(request: Request, tab: str) -> Response:
 
 @router.post("/users")
 def add_user(
+    request: Request,
     username: str = Form(""),
     name: str = Form(""),
     email: str = Form(""),
     password: str = Form(""),
     is_admin: bool = Form(False),
+    current_password: str = Form(""),
 ) -> Dict[str, str]:
+    if is_admin:
+        accounts.confirm_admin(request.state.user, current_password)
     person = accounts.create_user(name, username, email, password, is_admin)
     return done(f"{person.name} can now sign in")
 
@@ -92,11 +96,15 @@ def edit_user(
     password: str = Form(""),
     is_admin: bool = Form(False),
     disabled: bool = Form(False),
+    current_password: str = Form(""),
 ) -> Dict[str, str]:
-    _person(user_id)
+    person = _person(user_id)
+    confirm = bool(password) or (is_admin and not person.is_admin)
+    if confirm:
+        accounts.confirm_admin(request.state.user, current_password)
     accounts.update_user(
         user_id, name, username, email, password, is_admin, disabled,
-        keep_session=request.state.session.token_hash,
+        keep_session=request.state.session.token_hash, confirmed=confirm,
     )
     return done("User saved")
 
@@ -116,7 +124,14 @@ def disconnect_sso(user_id: int) -> Dict[str, str]:
 
 
 @router.post("/invites")
-def add_invite(request: Request, note: str = Form(""), is_admin: bool = Form(False)) -> Dict[str, Any]:
+def add_invite(
+    request: Request,
+    note: str = Form(""),
+    is_admin: bool = Form(False),
+    current_password: str = Form(""),
+) -> Dict[str, Any]:
+    if is_admin:
+        accounts.confirm_admin(request.state.user, current_password)
     token = invites.create(note, is_admin, request.state.user.id)
     return {**done(), "link": {"path": f"/invite/{token}", "title": "Invite link",
                                "text": f"Send this to the person you invite. It works once, for {invites.DAYS} days, "

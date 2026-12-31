@@ -471,6 +471,100 @@ class PeopleTests(AppTest):
         data.update(changes)
         return self.send("POST", f"/admin/users/{user_id}", data=data)
 
+    def snapshot(self):
+        with connect() as conn:
+            return [[tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1")]
+                    for table in ("users", "invites", "identities")] + [
+                    [row[0] for row in conn.execute("SELECT token_hash FROM sessions ORDER BY 1")]]
+
+    # Everything that hands out lasting access
+    GRANTS = [("/admin/users", {"username": "alex", "password": "another long one", "is_admin": "true"}),
+              ("/admin/users/2", {"username": "sam", "name": "Sam", "is_admin": "true"}),
+              ("/admin/users/2", {"username": "sam", "name": "Sam", "password": "another long one"}),
+              ("/admin/users/2", {"username": "sam", "name": "Sam", "password": "another long one", "is_admin": "true"}),
+              ("/admin/users/2", {"username": "sam", "name": "Sam", "password": "another long one", "disabled": "true"}),
+              ("/admin/users/1", {"username": "robin", "name": "Robin", "is_admin": "true", "password": "another long one"}),
+              ("/admin/invites", {"note": "x", "is_admin": "true"})]
+
+    def test_giving_access_needs_the_admins_own_password(self):
+        before = self.snapshot()
+        with mock.patch("services.accounts._hash", side_effect=AssertionError("hashed")):
+            for path, data in self.GRANTS:
+                for given in ({}, {"current_password": ""}, {"current_password": "wrong password"}):
+                    accounts._failures.clear()
+                    answer = self.send("POST", path, data={**data, **given})
+                    self.assertEqual((answer.status_code, answer.json()["field"]), (400, "current_password"), (path, data))
+                    self.assertEqual(self.snapshot(), before, (path, data))
+        # The password of the person being changed is not the admin's
+        accounts.update_user(2, "Sam", "sam", "", "password of sam", False, False, confirmed=True)
+        self.assertEqual(self.edit(is_admin="true", current_password="password of sam").status_code, 400)
+        for path, data in self.GRANTS:
+            accounts.update_user(2, "Sam", "sam", "", "", False, False)
+            before = self.snapshot()
+            answer = self.send("POST", path, data={**data, "current_password": PASSWORD})
+            self.assertEqual(answer.status_code, 200, (path, data, answer.text))
+            self.assertNotEqual(self.snapshot(), before)
+            if path == "/admin/users/1":
+                accounts.update_user(1, "Robin", "robin", "", PASSWORD, True, False, confirmed=True)
+                self.client = self.signed_in("robin")
+        self.assertTrue(accounts.get_user(3).is_admin)
+
+    def test_an_admin_without_a_password_is_refused(self):
+        accounts.update_user(2, "Sam", "sam", "", "", True, False, confirmed=True)
+        sam = self.signed_in("sam")
+        with connect() as conn:  # as if single sign-on had made the account
+            conn.execute("UPDATE users SET password_hash = '' WHERE id = 2")
+        before = self.snapshot()
+        nothing = AssertionError("hashed")
+        with mock.patch("services.accounts._hash", side_effect=nothing), mock.patch("services.accounts._matches", side_effect=nothing):
+            for path, data in self.GRANTS:
+                for given in ("", PASSWORD):
+                    if path == "/admin/users/2" and "password" not in data:
+                        path, data = "/admin/users/1", {"username": "robin", "password": "another long one", "is_admin": "true"}
+                    answer = self.send("POST", path, sam, data={**data, "current_password": given})
+                    self.assertEqual(answer.status_code, 400, (path, data))
+                    self.assertRegex(answer.json()["detail"], "another instance admin .* reset-password")
+        self.assertEqual(self.snapshot(), before)
+        for path in ("/admin/users/new", "/admin/users/1/edit", "/admin/invites/new"):
+            page = sam.get(path).text
+            self.assertIn("Your account has no password", page)
+            self.assertNotIn('name="current_password"', page)
+            self.assertIn('name="current_password"', self.client.get(path).text)
+
+    def test_guessing_the_admins_password_is_limited(self):
+        before = self.snapshot()
+        codes = [self.send("POST", path, data={**data, "current_password": "wrong"}).status_code
+                 for path, data in (self.GRANTS * 2)[:11]]
+        self.assertEqual(codes, [400] * 10 + [429])
+        with mock.patch("services.accounts._matches", side_effect=AssertionError("hashed")):
+            for path, data in self.GRANTS:
+                answer = self.send("POST", path, data={**data, "current_password": PASSWORD})
+                self.assertEqual(answer.status_code, 429, (path, data))
+        self.assertEqual(self.snapshot(), before)
+        # It is the same count as in the person's own settings, and other work goes on
+        answer = self.send("POST", "/settings/account/password", data={
+            "current_password": PASSWORD, "new_password": "another long one", "confirm_password": "another long one"})
+        self.assertEqual(answer.status_code, 429)
+        self.assertEqual(self.edit(name="Samuel").status_code, 200)
+
+    def test_other_changes_need_no_password(self):
+        with mock.patch("services.accounts._matches", side_effect=AssertionError("asked")):
+            for path, data in [("/admin/users", {"username": "alex", "password": "another long one"}),
+                               ("/admin/invites", {"note": "x"}),
+                               ("/admin/users/2", {"username": "sam", "disabled": "true"}),
+                               ("/admin/users/2", {"username": "sam", "name": "Samuel"}),
+                               ("/admin/users/1", {"username": "robin", "name": "Rob", "is_admin": "true"})]:
+                self.assertEqual(self.send("POST", path, data=data).status_code, 200, (path, data))
+            accounts.update_user(2, "Sam", "sam", "", "", True, False, confirmed=True)
+            self.assertEqual(self.edit().status_code, 200)
+        self.assertFalse(accounts.get_user(2).is_admin)
+
+    def test_a_role_that_changed_meanwhile_is_not_given_back(self):
+        """The page saw an admin, who was demoted before this was saved."""
+        with self.assertRaises(accounts.AccountError):
+            accounts.update_user(2, "Sam", "sam", "", "", True, False)
+        self.assertFalse(accounts.get_user(2).is_admin)
+
     def test_a_user_is_refused_admin_work(self):
         self.assertEqual(self.sam.get("/admin/users").status_code, 403)
         self.assertEqual(self.sam.get("/admin/logs/entries").status_code, 403)
@@ -482,7 +576,8 @@ class PeopleTests(AppTest):
         self.assertEqual(self.send("POST", "/settings/option/timezone", self.sam, data={"value": "UTC"}).status_code, 200)
 
     def test_disable_reset_and_role_change_end_sessions(self):
-        for change in ({"disabled": "true"}, {}, {"password": "another long one"}, {"is_admin": "true"}):
+        for change in ({"disabled": "true"}, {}, {"password": "another long one", "current_password": PASSWORD},
+                       {"is_admin": "true", "current_password": PASSWORD}):
             self.assertEqual(self.edit(**change).status_code, 200)
             self.assertEqual(self.sam.get("/api/sources").status_code, 401, change)
             if "disabled" in change:
@@ -492,7 +587,7 @@ class PeopleTests(AppTest):
                 self.sam = self.signed_in("sam")
                 self.edit(name="Samuel")
                 self.assertEqual(self.sam.get("/api/sources").status_code, 200)
-                self.edit(password=PASSWORD)
+                self.edit(password=PASSWORD, current_password=PASSWORD)
             else:
                 self.sam = self.signed_in("sam", "another long one" if change else PASSWORD)
 
@@ -536,7 +631,7 @@ class InviteTests(AppTest):
         self.create_admin()
 
     def invite(self, **data):
-        answer = self.send("POST", "/admin/invites", data={"note": "Sam", **data})
+        answer = self.send("POST", "/admin/invites", data={"note": "Sam", "current_password": PASSWORD if data else "", **data})
         self.assertEqual(answer.status_code, 200, answer.text)
         return answer.json()["link"]["path"]
 
@@ -591,7 +686,7 @@ class InviteTests(AppTest):
         self.send("POST", "/admin/users/2", data={"username": "sam"})
         self.assertEqual(self.accept(path, "alex").status_code, 400)
         # For good, also when they become an admin again
-        self.send("POST", "/admin/users/2", data={"username": "sam", "is_admin": "true"})
+        self.send("POST", "/admin/users/2", data={"username": "sam", "is_admin": "true", "current_password": PASSWORD})
         self.assertEqual(self.accept(path, "alex").status_code, 400)
         path = self.send("POST", "/admin/invites", self.signed_in("sam"), data={}).json()["link"]["path"]
         for disabled in ("true", ""):

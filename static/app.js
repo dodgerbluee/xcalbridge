@@ -101,7 +101,7 @@ function show(content, opener) {
     document.body.append(dialog);
     document.documentElement.classList.add('dialog-open');
     dialog.showModal();
-    const first = $('[autofocus]', dialog) || $$('input, select', dialog).find(input => input.type !== 'hidden' && !input.hidden);
+    const first = $('[autofocus]', dialog) || $$('input, select, textarea', dialog).find(input => input.type !== 'hidden' && !input.hidden);
     first?.focus();
     return dialog;
 }
@@ -131,12 +131,22 @@ async function openDialog(url, opener) {
         if (calendar) setUpCalendar(calendar);
         const crop = $('[data-crop]', dialog);
         if (crop) setUpCrop(crop);
+        const confirmation = $('[data-confirm-admin]', dialog);
+        if (confirmation) setUpConfirmation(confirmation);
         dialog.start = values(dialog);
     } catch (error) {
         toast(error.message, true);
     } finally {
         if (opener) opener.disabled = false;
     }
+}
+
+function setUpConfirmation(box) {
+    const grants = $$('[data-grants]', box.closest('form'));
+    const update = () => {
+        box.hidden = !grants.some(input => input.type === 'checkbox' ? input.checked && !input.defaultChecked : input.value);
+    };
+    grants.forEach(input => input.addEventListener('input', update));
 }
 
 const fetchPart = url => send(url, { method: 'GET' });
@@ -181,7 +191,7 @@ function ask(title, text, action, cancel = 'Cancel', run) {
 
 function busy(area, button, words) {
     const label = [...button.childNodes];
-    const controls = $$('button, input, select', area).filter(control => !control.disabled);
+    const controls = $$('button, input, select, textarea', area).filter(control => !control.disabled);
     controls.forEach(control => { control.disabled = true; });
     button.replaceChildren(words);
     area.busy = true;

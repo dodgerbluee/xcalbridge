@@ -11,6 +11,7 @@ xCalBridge turns sports schedules (Excel, CSV and PDF) into calendar feeds that 
 - Gives each calendar a feed address such as `/feeds/billy_football_spring_27.ics`. The address never changes, even if you rename the calendar.
 - Reads links again on a schedule. Events you edited from an uploaded file stay as you left them.
 - Looks up street addresses with OpenStreetMap, and can ask your own Ollama server which column is which. Both are optional.
+- Uses your own list of known places first. An admin enters it under **Settings > Calendars**.
 
 ### Schedules it reads
 
@@ -67,7 +68,7 @@ Open <http://localhost:8080> and create the admin account. This needs the **setu
 docker logs xcalbridge 2>&1 | grep "setup code"
 ```
 
-Each start prints a new code until there is an admin. The admin adds more people under **Admin > Users**, or sends them an invite link that works once, for 7 days.
+Each start prints a new code until there is an admin. The admin adds more people under **Admin > Users**, or sends them an invite link that works once, for 7 days. Making someone an admin and setting someone's password ask for the admin's own password.
 
 **Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows a feed address can read that calendar.
 

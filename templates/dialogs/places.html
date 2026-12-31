@@ -1,0 +1,12 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Known places", "/settings/places", "Save places", "regular", "When a schedule names one of these, its events get this address.") %}
+<div class="field">
+    <label for="f-places">One place per line</label>
+    <textarea id="f-places" name="places" rows="8" spellcheck="false" placeholder="Maple Grove Park = 100 Example Ave, Springfield" aria-describedby="h-places">
+{%- for name, address in places.items() %}{{ name }} = {{ address }}
+{% endfor -%}
+</textarea>
+    {% set hint = "The name, an equals sign, then the address. Leave out field numbers." %}
+    <small id="h-places" data-hint="{{ hint }}">{{ hint }}</small>
+</div>
+{% endcall %}

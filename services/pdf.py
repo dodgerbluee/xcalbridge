@@ -55,8 +55,6 @@ def _normalize_ocr(text: str) -> str:
     text = re.sub(r"\bSO\s*\$", "SO S", text)
     text = re.sub(r"\bT[ae]D\b", "TBD", text, flags=re.IGNORECASE)
     text = re.sub(r"\bTED\b", "TBD", text)
-    text = re.sub(r"Cedar Hall", "Cedar Hall", text, flags=re.IGNORECASE)
-    text = re.sub(r"Cedar Hall", "Cedar Hall", text, flags=re.IGNORECASE)
     text = re.sub(r"(\d{1,2}:\d{2})\s*(AM|PM)", r"\1 \2", text, flags=re.IGNORECASE)
     text = re.sub(r"(\d{1,2}:\d{2})(AM|PM)", r"\1 \2", text, flags=re.IGNORECASE)
     return text
