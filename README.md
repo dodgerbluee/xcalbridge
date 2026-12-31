@@ -1,5 +1,7 @@
 # xCalBridge
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="static/logo-dark.svg"><img src="static/logo-light.svg" alt="" width="320"></picture>
+
 xCalBridge turns sports schedules (Excel, CSV and PDF) into calendar feeds that Apple Calendar, Google Calendar and other apps can subscribe to.
 
 ![The list of calendars](docs/screenshot.png)

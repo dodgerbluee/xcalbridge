@@ -1,46 +1,78 @@
 /* Every colour in the app. Components use these names, never raw values. */
 :root, [data-theme="light"] {
-    --surface: #f6f7f9;
+    --surface: #f6f2ff;
     --surface-raised: #ffffff;
-    --surface-sunken: #eceff3;
-    --text: #1d2530;
-    --text-muted: #566171;
-    --accent: #0a62a6;
-    --accent-hover: #084e85;
+    --surface-sunken: #ece4fd;
+    --text: #1f1147;
+    --text-muted: #5d5380;
+    --accent: #6a2be0;
+    --accent-hover: #5320b8;
     --on-accent: #ffffff;
-    --good: #17663a;
-    --good-surface: #dcf3e4;
+    --good: #0b6448;
+    --good-surface: #c9f5e0;
     --danger: #b3261e;
     --danger-hover: #8f1d17;
     --danger-surface: #fce4e2;
     --on-danger: #ffffff;
     --control: #ffffff;
-    --border: #808b9a;
-    --border-decorative: #d9dee5;
-    --shadow: 0 12px 40px rgb(20 30 45 / 22%);
-    --backdrop: rgb(15 22 33 / 55%);
+    --border: #8a7db3;
+    --border-decorative: #ddd2f7;
+    --shadow: 0 12px 40px rgb(50 20 110 / 24%);
+    --backdrop: rgb(31 17 71 / 58%);
+    --busy: #7a4300;
+    --busy-surface: #ffe7b8;
+    --sunset: linear-gradient(90deg, #5b2be0, #d63aa6 55%, #ff8a3d);
+    --glow: rgb(214 58 166 / 10%);
+    /* One per calendar, so they are easy to tell apart */
+    --tone-1: #6a2be0;
+    --on-tone-1: #ffffff;
+    --tone-2: #c02489;
+    --on-tone-2: #ffffff;
+    --tone-3: #b84a00;
+    --on-tone-3: #ffffff;
+    --tone-4: #0b7a6b;
+    --on-tone-4: #ffffff;
+    --tone-5: #1766c9;
+    --on-tone-5: #ffffff;
+    --tone-6: #a1262f;
+    --on-tone-6: #ffffff;
 }
 
 [data-theme="dark"] {
-    --surface: #11161d;
-    --surface-raised: #1a212b;
-    --surface-sunken: #252e3a;
-    --text: #e6eaf0;
-    --text-muted: #a3afbe;
-    --accent: #7cbcf2;
-    --accent-hover: #a3d1f7;
-    --on-accent: #0b1a28;
-    --good: #8fdcae;
-    --good-surface: #173526;
+    --surface: #130c26;
+    --surface-raised: #1e1539;
+    --surface-sunken: #2f2256;
+    --text: #f1ecff;
+    --text-muted: #b7abd9;
+    --accent: #c4a8ff;
+    --accent-hover: #d9c7ff;
+    --on-accent: #1f1147;
+    --good: #7ff0bd;
+    --good-surface: #0f3f34;
     --danger: #ffa79f;
     --danger-hover: #ffc4bf;
     --danger-surface: #43201e;
     --on-danger: #2d0b08;
-    --control: #11161d;
-    --border: #75818f;
-    --border-decorative: #303a47;
+    --control: #130c26;
+    --border: #8576b3;
+    --border-decorative: #3a2c66;
     --shadow: 0 12px 40px rgb(0 0 0 / 60%);
     --backdrop: rgb(0 0 0 / 65%);
+    --busy: #ffd27a;
+    --busy-surface: #4a3209;
+    --glow: rgb(214 58 166 / 20%);
+    --tone-1: #c4a8ff;
+    --on-tone-1: #1f1147;
+    --tone-2: #ff9bd6;
+    --on-tone-2: #3d0629;
+    --tone-3: #ffb27a;
+    --on-tone-3: #3b1700;
+    --tone-4: #7be6d4;
+    --on-tone-4: #03312b;
+    --tone-5: #96c5ff;
+    --on-tone-5: #04254f;
+    --tone-6: #ffa9a6;
+    --on-tone-6: #410a0c;
 }
 
 /* Hand the same colours to Pico */

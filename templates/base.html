@@ -20,19 +20,19 @@
     <a class="skip-link" href="#page">Skip to content</a>
     <header class="topbar">
         <div class="container">
-            <a class="brand" href="/">{{ icon("calendar-days") }}xCalBridge</a>
+            <a class="brand" href="/"><img class="for-light" src="/static/logo-light.svg?v={{ static_version }}" width="160" height="36" alt="xCalBridge"><img class="for-dark" src="/static/logo-dark.svg?v={{ static_version }}" width="160" height="36" alt="xCalBridge"></a>
             {% if user or not (accounts_on or setup_required) %}
             <div class="menu" id="account-menu">
                 <button type="button" class="menu-button" id="menu-button" aria-expanded="false" aria-controls="menu-items">
                     {% if user %}
                     {{ avatar(user) }}
-                    <span class="menu-name">{{ user.name }}</span><span class="sr-only">, account menu</span>
+                    <span class="menu-name">{{ user.username }}</span><span class="sr-only">, account menu</span>
                     {% else %}
                     <span class="avatar" aria-hidden="true">{{ icon("settings") }}</span><span class="sr-only">Menu</span>
                     {% endif %}
                 </button>
                 <div class="menu-items" id="menu-items" hidden>
-                    {% if user %}<p class="menu-who"><strong>{{ user.name }}</strong><small>{{ user.username }}</small></p>{% endif %}
+                    {% if user %}<p class="menu-who"><strong>{{ user.username }}</strong>{% if user.name != user.username %}<small>{{ user.name }}</small>{% endif %}</p>{% endif %}
                     <button type="button" data-theme-toggle><span class="when-light">{{ icon("moon") }}Dark mode</span><span class="when-dark">{{ icon("sun") }}Light mode</span></button>
                     <a href="/settings">{{ icon("settings") }}Settings</a>
                     {% if user and user.is_admin %}<a href="/admin">{{ icon("shield") }}Admin</a>{% endif %}

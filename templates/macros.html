@@ -75,7 +75,7 @@
 {% macro status(source) %}
 {%- if source.status == "synced" %}<span class="badge good">Synced</span>
 {%- elif source.status == "error" %}<span class="badge bad">Error</span>
-{%- elif source.status == "syncing" %}<span class="badge" data-syncing>Syncing</span>
+{%- elif source.status == "syncing" %}<span class="badge busy" data-syncing>Syncing</span>
 {%- else %}<span class="badge">Not synced</span>{% endif %}
 {%- endmacro %}
 
