@@ -3,12 +3,12 @@ starlette==1.11.2
 uvicorn[standard]==0.58.0
 pandas==2.2.3
 openpyxl==3.1.5
-ics==0.7.2
+ics==0.7.3
 tatsu>=4.2,<5.8
 python-multipart==0.0.37
 jinja2==3.1.6
-httpx==0.28.1
-apscheduler==3.10.4
+httpx==0.29.0
+apscheduler==3.11.4
 pypdf==7.4.2
 pdfplumber==0.11.11
 pytesseract==0.3.13
