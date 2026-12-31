@@ -15,7 +15,9 @@
         <footer>
             <p class="form-error" role="alert" hidden></p>
             <div class="dialog-actions">
-                {% if delete %}
+                {% if delete and delete.dialog %}
+                <button type="button" class="ghost danger-text push-left" data-dialog="{{ delete.dialog }}">{{ delete.action }}</button>
+                {% elif delete %}
                 <button type="button" class="ghost danger-text push-left" data-confirm="{{ delete.title }}" data-confirm-text="{{ delete.text }}"
                         data-confirm-action="{{ delete.action }}" data-url="{{ delete.url }}">{{ delete.action }}</button>
                 {% endif %}
@@ -75,7 +77,7 @@
 {% macro status(source) %}
 {%- if source.status == "synced" %}<span class="badge good">Synced</span>
 {%- elif source.status == "error" %}<span class="badge bad">Error</span>
-{%- elif source.status == "syncing" %}<span class="badge" data-syncing>Syncing</span>
+{%- elif source.status == "syncing" %}<span class="badge busy" data-syncing>Syncing</span>
 {%- else %}<span class="badge">Not synced</span>{% endif %}
 {%- endmacro %}
 
@@ -85,6 +87,32 @@
     data-confirm="Sync {{ source.name }} again?" data-confirm-text="This reads the uploaded file again and replaces the events you edited."
     data-confirm-action="Replace edits" data-url="/sources/{{ source.id }}/sync" data-method="POST"
     {% else %}data-post="/sources/{{ source.id }}/sync"{% endif %}>{{ icon("refresh-cw") }}Sync</button>
+{% endmacro %}
+
+{# Whose it is, for whoever it is shared with. For its owner, that others have it. #}
+{% macro shared(source) %}
+{%- if source.access != "own" %}<span class="badge">Shared by {{ source.owner }}</span>
+{%- elif source.shared_with %}<span class="badge">Shared with {{ source.shared_with }}</span>{% endif %}
+{%- endmacro %}
+
+{# Everything this person may do with a calendar #}
+{% macro actions(source, user, edit="Edit") %}
+{% if source.access != "view" %}{{ sync_button(source) }}{% endif %}
+{% if source.access == "own" and user %}
+<button type="button" class="ghost" id="share-{{ source.id }}" data-dialog="/sources/{{ source.id }}/share" aria-label="Share {{ source.name }}">{{ icon("share-2") }}Share</button>
+{% endif %}
+{% if source.access != "view" %}
+<button type="button" {% if edit == "Edit" %}class="ghost"{% endif %} id="edit-{{ source.id }}" data-dialog="/sources/{{ source.id }}/form" {% if edit == "Edit" %}aria-label="Edit {{ source.name }}"{% endif %}>{{ icon("pencil") }}{{ edit }}</button>
+{% endif %}
+{% if source.access != "own" %}
+<button type="button" class="ghost" id="leave-{{ source.id }}" data-confirm="Remove {{ source.name }} from your list?" data-confirm-text="You no longer see it here. {{ source.owner }} keeps the calendar and can share it with you again."
+        data-confirm-action="Remove" data-url="/sources/{{ source.id }}/share" aria-label="Remove {{ source.name }} from your list">{{ icon("x") }}Remove</button>
+{% endif %}
+{% endmacro %}
+
+{# The reason may quote the link, which is not for people who can only view #}
+{% macro problem(source) %}
+{% if source.status == "error" %}<p class="error-text">{{ source.error_message if source.error_message and source.access != "view" else "The last sync failed." }}</p>{% endif %}
 {% endmacro %}
 
 {% macro feed_address(source) %}

@@ -5,14 +5,13 @@
 {% block content %}
 <a class="back" href="/">{{ icon("arrow-left") }}Calendars</a>
 <div class="page-head">
-    <h1>{{ source.name }} {{ ui.status(source) }}</h1>
+    <h1>{{ source.name }} {{ ui.status(source) }} {{ ui.shared(source) }}</h1>
     <div class="row-control">
-        {{ ui.sync_button(source) }}
-        <button type="button" id="edit-{{ source.id }}" data-dialog="/sources/{{ source.id }}/form">{{ icon("pencil") }}Edit calendar</button>
+        {{ ui.actions(source, user, "Edit calendar") }}
     </div>
 </div>
 <p class="muted">{{ source_types.get(source.source_type, source.source_type) }} · Last synced {{ source.last_sync|when }}</p>
-{% if source.status == "error" %}<p class="error-text">{{ source.error_message or "The last sync failed." }}</p>{% endif %}
+{{ ui.problem(source) }}
 {{ ui.feed_address(source) }}
 {% if events %}
 <h2>{{ events|length }} event{{ "" if events|length == 1 else "s" }}</h2>
@@ -31,6 +30,6 @@
     </tbody>
 </table>
 {% else %}
-<div class="empty"><h2>No events yet</h2><p>{% if source.status == "syncing" %}The schedule is being read. This page updates by itself.{% else %}Sync this calendar, or edit it to choose another schedule.{% endif %}</p></div>
+<div class="empty"><h2>No events yet</h2><p>{% if source.status == "syncing" %}The schedule is being read. This page updates by itself.{% elif source.access == "view" %}They appear here once {{ source.owner }} has synced this calendar.{% else %}Sync this calendar, or edit it to choose another schedule.{% endif %}</p></div>
 {% endif %}
 {% endblock %}

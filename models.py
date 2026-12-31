@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -119,6 +119,10 @@ class Source(BaseModel):
     default_duration_minutes: int = 90
     events_json: Optional[str] = None
     events_edited: bool = False
+    owner_id: Optional[int] = None
+    owner: Optional[str] = None  # username
+    access: Literal["own", "edit", "view"] = "own"  # what the person who asked may do
+    shared_with: int = 0  # people, told to the owner only
     last_sync: Optional[str] = None
     status: str = "pending"
     error_message: Optional[str] = None

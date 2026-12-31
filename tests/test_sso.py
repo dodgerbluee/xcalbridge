@@ -16,6 +16,7 @@ from unittest import mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import jwt
+from argon2 import PasswordHasher
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
@@ -161,6 +162,7 @@ class SsoTests(AppTest):
 
     def test_wrong_answers_are_refused(self):
         self.set_up(auto_join="true")
+        self.idp.username = "casey"
         now = int(time.time())
         cases = {
             "issuer": {"iss": "https://other.example.com"}, "no issuer": {"iss": None},
@@ -245,8 +247,9 @@ class SsoTests(AppTest):
 
     # -- who is who ----------------------------------------------------------
 
-    def test_a_matching_name_never_connects(self):
+    def test_a_matching_email_or_display_name_never_connects(self):
         self.set_up()
+        self.idp.username = "casey"
         accounts.update_user(1, "Robin Reed", "robin", "robin@example.com", "", True, False)
         self.idp.claims = {"email": "robin@example.com", "email_verified": True}
         person = TestClient(main.app)
@@ -254,9 +257,9 @@ class SsoTests(AppTest):
         self.assertFalse(self.is_in(person))
         self.set_up(auto_join="true")
         self.assertEqual(self.go(person), "/")
-        robin, added = accounts.list_users()
+        added, robin = accounts.list_users()
         self.assertFalse(robin.connected)
-        self.assertTrue(added.username.startswith("robin-"))
+        self.assertEqual(added.username, "casey")
         self.assertEqual((added.is_admin, added.has_password, added.connected), (False, False, True))
         self.assertEqual(self.go(), "/")
         self.assertEqual(len(accounts.list_users()), 2)
@@ -276,10 +279,12 @@ class SsoTests(AppTest):
         asked = self.start(sam, "/settings/account/sso", data={"current_password": PASSWORD})
         self.assertEqual(self.back(sam, asked), "/settings/account?sso=used")
         self.assertEqual(self.send("DELETE", "/settings/account/sso").status_code, 200)
+        self.idp.username = "casey"
         self.assertEqual(self.go(), "/sign-in?sso=unknown")
 
     def test_without_a_password(self):
         self.set_up(auto_join="true")
+        self.idp.username = "terry"
         person = TestClient(main.app)
         self.go(person)
         account = accounts.list_users()[1]
@@ -326,6 +331,7 @@ class SsoTests(AppTest):
 
     def test_disabled_and_deleted_people_stay_out(self):
         self.set_up(auto_join="true")
+        self.idp.username = "terry"
         self.go()
         account = accounts.list_users()[1]
         accounts.update_user(account.id, "", account.username, "", "", False, True)
@@ -336,6 +342,230 @@ class SsoTests(AppTest):
         self.assertEqual(self.go(), "/sign-in?sso=unknown")
         self.connect_robin()
         self.assertEqual(self.go(), "/")
+
+    # -- an account that has the same name --------------------------------------
+
+    def waiting(self, **changes):
+        """A browser that came back from the provider and is asked for the password."""
+        person = TestClient(main.app)
+        self.assertEqual(self.go(person, **changes), sso.CONNECT)
+        return person
+
+    def connect(self, person, password=PASSWORD):
+        return self.send("POST", sso.CONNECT, person, data={"password": password})
+
+    def ended(self, person):
+        """The right password does nothing any more, and nobody was connected or signed in."""
+        self.assertEqual(person.get(sso.CONNECT).url.query, b"sso=late")
+        self.assertEqual(self.connect(person).status_code, 400)
+        self.assertFalse(self.is_in(person))
+        with connect() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM identities").fetchone()[0], 0)
+
+    def test_the_password_connects_an_account_with_the_same_name(self):
+        for auto_join in ("", "true"):
+            with self.subTest(auto_join=auto_join):
+                self.set_up(auto_join=auto_join)
+                self.idp.username = "ROBIN "
+                person = TestClient(main.app)
+                asked = self.start(person, "/sign-in/sso?next=/settings/data")
+                self.assertEqual(self.back(person, asked), sso.CONNECT)
+                self.assertFalse(self.is_in(person))
+                page = person.get(sso.CONNECT)
+                self.assertIn("<h1>Connect your account</h1>", page.text)
+                self.assertIn("<strong>robin</strong> already has an account here. Enter its password once "
+                              "to use single sign-on from now on.", page.text)
+                wrong = self.connect(person, "wrong password")
+                self.assertEqual((wrong.status_code, wrong.json()["field"]), (400, "password"))
+                self.assertFalse(self.is_in(person))
+                right = self.connect(person)
+                self.assertEqual((right.status_code, right.json()["goto"]), (200, "/settings/data"))
+                self.assertTrue(self.is_in(person))
+                self.assertEqual(self.go(), "/")
+                self.assertEqual([user.username for user in accounts.list_users()], ["robin"])
+                accounts.disconnect_sso(1)
+
+    def test_a_cleaned_up_name_counts_as_the_same(self):
+        self.set_up(auto_join="true")
+        long = "r" * 60
+        accounts.create_user("", long, "", PASSWORD)
+        for claims in ({"preferred_username": "  _R ob!in"}, {"preferred_username": None, "name": "Ro bin"},
+                       {"preferred_username": long}):
+            self.idp.claims = claims
+            self.waiting()
+        self.assertEqual(len(accounts.list_users()), 2)
+        # Nobody has a name that says nothing, so it matches no account
+        accounts.create_user("", "user", "", PASSWORD)
+        self.idp.claims = {"preferred_username": "???", "name": None}
+        self.assertEqual(self.go(), "/")
+        self.assertEqual(len(accounts.list_users()), 4)
+
+    def test_a_deleted_duplicate_can_be_connected(self):
+        """What someone is left with who signed in before this page existed: robin, and robin-1a2b3c from the provider."""
+        self.set_up(auto_join="true")
+        self.idp.username = "robin-1a2b3c"
+        duplicate = TestClient(main.app)
+        self.assertEqual(self.go(duplicate), "/")
+        self.idp.username = "robin"
+        self.assertEqual(self.go(), "/")  # the provider's person is still the duplicate
+        account = accounts.list_users()[1]
+        self.assertEqual((account.username, account.connected), ("robin-1a2b3c", True))
+        self.add_calendar(self.browser(duplicate))
+        self.assertEqual(self.send("DELETE", f"/admin/users/{account.id}").status_code, 400)
+        answer = self.send("POST", f"/admin/users/{account.id}/delete", data={"new_owner": "1", "current_password": PASSWORD})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertFalse(self.is_in(duplicate))
+        with connect() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM blocked_identities").fetchone()[0], 1)
+        # Another name stays blocked
+        self.idp.username = "someone"
+        self.assertEqual(self.go(), "/sign-in?sso=unknown")
+        self.idp.username = "robin"
+        person = self.waiting()
+        self.connect(person, "wrong password")
+        with connect() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM blocked_identities").fetchone()[0], 1)
+        self.assertEqual(self.connect(person).status_code, 200)
+        self.assertEqual(self.go(), "/")
+        self.assertEqual([user.username for user in accounts.list_users()], ["robin"])
+        self.assertEqual([c["name"] for c in person.get("/api/sources").json()], ["Billy Soccer Spring 27"])
+
+    def browser(self, client):
+        """For `add_calendar`, which sends no token."""
+        client.headers["X-CSRF-Token"] = self.token(client)
+        return client
+
+    def test_an_account_that_a_password_cannot_connect(self):
+        self.set_up(auto_join="true")
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+        self.idp.username = "sam"
+        changes = {"disabled": ("UPDATE users SET disabled = 1 WHERE id = 2", "UPDATE users SET disabled = 0"),
+                   "no password": ("UPDATE users SET password_hash = '' WHERE id = 2", None),
+                   "connected": ("INSERT INTO identities VALUES ('x', 'y', 2, '')", "DELETE FROM identities")}
+        for name in ("disabled", "connected", "no password"):
+            with self.subTest(name):
+                before, after = changes[name]
+                with connect() as conn:
+                    conn.execute(before)
+                person = TestClient(main.app)
+                self.assertEqual(self.go(person), "/sign-in?sso=ask")
+                self.assertIn("Ask an admin", person.get("/sign-in?sso=ask").text)
+                self.assertNotIn(sso.CONNECT_COOKIE, person.cookies)
+                self.assertEqual(self.connect(person).status_code, 400)
+                self.assertFalse(self.is_in(person))
+                if after:
+                    with connect() as conn:
+                        conn.execute(after)
+        self.assertEqual(len(accounts.list_users()), 2)
+
+    def test_wrong_passwords_count_as_sign_ins(self):
+        self.set_up()
+        person = self.waiting()
+        codes = [self.connect(person, "wrong password").status_code for _ in range(5)]
+        codes += [self.send("POST", "/sign-in", TestClient(main.app), data={"username": "robin", "password": "wrong"}).status_code
+                  for _ in range(5)]
+        self.assertEqual(codes, [400] * 10)
+        self.assertEqual(self.connect(person).status_code, 429)
+        # A new attempt gives no new guesses
+        self.assertEqual(self.connect(self.waiting()).status_code, 429)
+
+    def test_it_belongs_to_one_browser_and_works_once(self):
+        self.set_up()
+        person = self.waiting()
+        self.assertEqual(self.connect(TestClient(main.app)).status_code, 400)
+        token = person.cookies[sso.CONNECT_COOKIE]
+        with connect() as conn:
+            self.assertNotIn(token, str([tuple(row) for row in conn.execute("SELECT * FROM pending_links")]))
+        self.assertEqual(self.connect(person).status_code, 200)
+        accounts.disconnect_sso(1)
+        again = TestClient(main.app)
+        again.cookies.set(sso.CONNECT_COOKIE, token)
+        self.ended(again)
+        # Starting again ends the earlier one
+        first, second = self.waiting(), self.waiting()
+        self.ended(first)
+        self.assertEqual(self.send("POST", sso.CONNECT + "/cancel", second).json()["goto"], "/sign-in")
+        self.ended(second)
+
+    def test_the_cookie(self):
+        self.set_up()
+        person = TestClient(main.app)
+        asked = self.start(person)
+        self.idp.codes["c"] = asked
+        answer = person.get(sso.CALLBACK, params={"state": asked["state"], "code": "c"}, follow_redirects=False,
+                            headers={"X-Forwarded-Proto": "https"})
+        cookie = next(value for value in answer.headers.get_list("set-cookie") if value.startswith(sso.CONNECT_COOKIE))
+        for part in ("HttpOnly", "SameSite=lax", "Secure", "Path=/sign-in/sso", "Max-Age=600"):
+            self.assertIn(part, cookie)
+
+    def test_it_ends_after_ten_minutes(self):
+        self.set_up()
+        person = self.waiting()
+        with mock.patch("services.sso.time.time", return_value=time.time() + sso.COOKIE_SECONDS + 1):
+            self.ended(person)
+
+    def test_it_ends_when_the_account_or_the_provider_changes(self):
+        self.set_up()
+        accounts.create_user("Alex", "alex", "", PASSWORD, is_admin=True)
+
+        def edit(**changes):
+            given = {"name": "Robin", "username": "robin", "email": "", "password": "", "is_admin": True, "disabled": False, **changes}
+            accounts.update_user(1, **given, confirmed=True)
+
+        def there_and_back(**changes):
+            edit(**changes)
+            edit()
+
+        same = {"password": PASSWORD}
+        changes = {
+            "password": lambda: edit(**same), "command line": lambda: accounts.reset_password("robin", PASSWORD),
+            "role": lambda: there_and_back(is_admin=False), "disabled": lambda: there_and_back(disabled=True),
+            "username": lambda: there_and_back(username="other"),
+            "provider": self.set_up, "provider off and on": lambda: (self.set_up(enabled=""), self.set_up()),
+            "provider removed": lambda: (self.client.request("DELETE", "/admin/sign-in/sso"), sso.remove(), self.set_up()),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                accounts._failures.clear()
+                self.client = self.signed_in("alex")
+                person = self.waiting()
+                change()
+                self.ended(person)
+        # What does not matter does not end it
+        person = self.waiting()
+        edit(name="Robin Reed", email="robin@example.com")
+        self.signed_in("robin")
+        self.assertEqual(self.connect(person).status_code, 200)
+
+    def test_an_account_that_was_connected_meanwhile(self):
+        self.set_up()
+        person = self.waiting()
+        with connect() as conn:
+            conn.execute("INSERT INTO identities VALUES (?, 'someone-else', 1, '')", (self.idp.issuer,))
+        self.assertEqual(self.connect(person).status_code, 400)
+        self.assertFalse(self.is_in(person))
+        self.assertEqual(self.go(), "/sign-in?sso=ask")
+
+    def test_a_password_that_changes_during_the_check(self):
+        self.set_up()
+        person = self.waiting()
+        real = accounts._matches
+
+        def slow(hashed, password):
+            right = real(hashed, password)
+            with connect() as conn:
+                conn.execute("UPDATE users SET password_hash = 'changed' WHERE id = 1")
+            return right
+
+        with mock.patch("services.accounts._matches", slow):
+            self.assertEqual(self.connect(person).status_code, 400)
+        self.assertFalse(self.is_in(person))
+
+    def test_an_older_kind_of_hash_still_connects(self):
+        self.set_up()
+        with connect() as conn:
+            conn.execute("UPDATE users SET password_hash = ?", (PasswordHasher(time_cost=1, memory_cost=1024).hash(PASSWORD),))
+        self.assertEqual(self.connect(self.waiting()).status_code, 200)
 
     # -- settings --------------------------------------------------------------
 
@@ -482,11 +712,10 @@ class UpgradeFromFirstMigrationTests(AppTest):
         """From a database that has accounts but none of the tables for this."""
         self.create_admin()
         with connect() as conn:
-            for table in ("sso", "identities", "blocked_identities", "invites", "avatars"):
-                conn.execute(f"DROP TABLE {table}")
-            conn.execute("PRAGMA user_version = 1")
+            rows = {table: conn.execute(f"SELECT * FROM {table}").fetchall() for table in ("settings", "users", "sessions")}
+        self.start_from(1, rows)
         init_db()
-        self.assertTrue((DATA_DIR / "db.sqlite.before-v2").exists())
+        self.assertTrue((DATA_DIR / "db.sqlite.before-v3").exists())
         self.assertEqual(self.client.get("/admin/users").status_code, 200)
         self.signed_in("robin")
 

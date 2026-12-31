@@ -1,16 +1,19 @@
-"""Export every calendar to one file, and read such a file back."""
+"""Export someone's own calendars to one file, and read such a file back.
+
+The file does not say who had a calendar or who it was shared with. Whoever imports it becomes the owner.
+"""
 
 from __future__ import annotations
 
 import json
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from config import MAX_ROWS
-from database import create_source, delete_source, get_source_by_slug, list_sources, unique_slug
+from database import create_source, delete_source, list_sources, unique_slug
 from models import SOURCE_TYPES, ColumnMapping, EventData, Source, SourceCreate
 from services.enrich import events_to_json
 from services.errors import UserError
@@ -24,9 +27,9 @@ _FIELDS = {"name", "slug", "source_type", "source_url", "kid_name", "sport", "se
 _MAX_CALENDARS = 500
 
 
-def export() -> Dict[str, Any]:
+def export(sources: List[Source]) -> Dict[str, Any]:
     calendars: List[Dict[str, Any]] = []
-    for source in list_sources():
+    for source in sources:
         calendars.append({
             **source.model_dump(include=_FIELDS),
             "feed_url": source.feed_url,
@@ -99,8 +102,8 @@ def check_events(events: List[EventData], duration_minutes: Optional[int] = None
         raise ValueError(str(exc)) from exc
 
 
-def import_calendars(data: bytes) -> Tuple[int, int, int]:
-    """Add the calendars that are not here yet. Returns how many were added, skipped and given a new address."""
+def import_calendars(data: bytes, owner_id: Optional[int], known: Optional[Set[str]]) -> Tuple[int, int, int]:
+    """Add the calendars that this person does not have yet, as theirs. Returns how many were added, skipped and given a new address."""
     calendars = _read(data)
     for calendar in calendars:
         calendar.source_url = check_source(calendar.source_type, calendar.source_url)
@@ -111,7 +114,7 @@ def import_calendars(data: bytes) -> Tuple[int, int, int]:
                             "Nothing was imported.", "file") from None
     created: List[Source] = []
     try:
-        moved = _add(calendars, created)
+        moved = _add(calendars, created, owner_id, known)
     except BaseException:
         # Such as a full disk. Half an import would be hard to tell from a whole one.
         for source in created:
@@ -124,19 +127,22 @@ def import_calendars(data: bytes) -> Tuple[int, int, int]:
     return len(created), len(calendars) - len(created), moved
 
 
-def _add(calendars: List[_Calendar], created: List[Source]) -> int:
+def _add(calendars: List[_Calendar], created: List[Source], owner_id: Optional[int], known: Optional[Set[str]]) -> int:
     moved = 0
+    here = {source.slug for source in list_sources()} if known is None else set(known)
     for calendar in calendars:
         # The feed address says which calendar it is. What is here already is never changed.
-        if get_source_by_slug(calendar.slug):
+        # If it is one this person cannot see, theirs gets another address.
+        if calendar.slug in here:
             continue
-        slug = unique_slug(calendar.slug)
+        slug = unique_slug(calendar.slug, known)
+        here.add(calendar.slug)
         source = create_source(SourceCreate(
             name=calendar.name, source_type=calendar.source_type, source_url=calendar.source_url,
             column_mapping=calendar.column_mapping.model_dump(exclude_unset=True), kid_name=calendar.kid_name, sport=calendar.sport,
             season=calendar.season, year=calendar.year, default_duration_minutes=calendar.default_duration_minutes,
             events_json=events_to_json(calendar.events),
-        ), slug)
+        ), slug, owner_id=owner_id)
         created.append(source)
         if calendar.events:
             publish_events(source, calendar.events)
