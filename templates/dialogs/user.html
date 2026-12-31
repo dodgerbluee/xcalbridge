@@ -1,5 +1,5 @@
 {% import "macros.html" as ui %}
-{% set removal = {"title": "Delete " ~ person.name ~ "?", "text": "They can no longer sign in, and this cannot be undone. The calendars stay. To keep the account for later, turn on Disabled instead.", "action": "Delete user", "url": "/admin/users/%d"|format(person.id)} if person else None %}
+{% set removal = {"action": "Delete user", "dialog": "/admin/users/%d/delete"|format(person.id)} if person and owns else {"title": "Delete " ~ person.username ~ "?", "text": "They can no longer sign in, and this cannot be undone. To keep the account for later, turn on Disabled instead.", "action": "Delete user", "url": "/admin/users/%d"|format(person.id)} if person else None %}
 {% call ui.dialog("Edit user" if person else "Add user", "/admin/users/%d"|format(person.id) if person else "/admin/users", "Save user" if person else "Add user", "regular", delete=removal) %}
 {{ ui.field("name", "Name", person.name if person else "") }}
 {{ ui.field("username", "Username", person.username if person else "", required=True, extra='autocapitalize="none" spellcheck="false"') }}
@@ -10,7 +10,7 @@
     <span>Instance admin<small>Manages users, integrations and logs.</small></span></label>
 {% if person and person.connected %}
 <div class="switch"><span class="row-text">Single sign-on<small>{{ "Connected." if person.has_password else "Connected. It is their only way in, so set a password before you disconnect it." }}</small></span>
-    {% if person.has_password %}<button type="button" class="ghost danger-text" data-confirm="Disconnect {{ person.name }}?" data-confirm-text="They sign in with their password. They can connect it again from their account."
+    {% if person.has_password %}<button type="button" class="ghost danger-text" data-confirm="Disconnect {{ person.username }}?" data-confirm-text="They sign in with their password. They can connect it again from their account."
             data-confirm-action="Disconnect" data-url="/admin/users/{{ person.id }}/sso">Disconnect</button>{% endif %}</div>
 {% endif %}
 {% if person %}

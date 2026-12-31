@@ -10,6 +10,7 @@ import httpx
 
 from database import get_setting
 from services.errors import UserError
+from services.logs import shown
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,8 @@ async def suggest_column_mapping(
         if match:
             mapping = json.loads(match.group())
         else:
-            logger.error("Could not parse Ollama response as JSON: %s", raw_response)
+            logger.error("Could not parse Ollama response as JSON: %s", raw_response,
+                         extra=shown("Could not read the answer from Ollama"))
             return {field: None for field in _TARGET_FIELDS}
 
     # Validate: only keep values that are actual column names
@@ -199,5 +201,4 @@ async def suggest_column_mapping(
         else:
             validated[field] = None
 
-    logger.info("AI suggested mapping: %s", validated)
     return validated

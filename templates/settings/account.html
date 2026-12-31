@@ -13,7 +13,7 @@
         {{ ui.avatar(user, "large") }}
         <div class="row-text">
             <h3>Profile</h3>
-            <p>{{ user.name }} · {{ user.username }}{% if user.email %} · {{ user.email }}{% endif %}</p>
+            <p>{{ user.username }}{% if user.name != user.username %} · {{ user.name }}{% endif %}{% if user.email %} · {{ user.email }}{% endif %}</p>
         </div>
         <div class="row-control">
             <button type="button" class="ghost" id="edit-avatar" data-dialog="/settings/account/avatar">Change picture</button>

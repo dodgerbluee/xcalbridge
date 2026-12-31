@@ -38,7 +38,14 @@ def new_user_dialog(request: Request) -> Response:
 
 @router.get("/users/{user_id}/edit")
 def edit_user_dialog(request: Request, user_id: int) -> Response:
-    return render(request, "dialogs/user.html", person=_person(user_id))
+    return render(request, "dialogs/user.html", person=_person(user_id), owns=accounts.owns_calendars(user_id))
+
+
+@router.get("/users/{user_id}/delete")
+def delete_user_dialog(request: Request, user_id: int) -> Response:
+    """For someone who still has calendars. Says that they do, but not which or how many."""
+    others = [person for person in accounts.list_users() if person.id != user_id and not person.disabled]
+    return render(request, "dialogs/delete_user.html", person=_person(user_id), others=others)
 
 
 @router.get("/invites/new")
@@ -83,7 +90,7 @@ def add_user(
     if is_admin:
         accounts.confirm_admin(request.state.user, current_password, request.state.session)
     person = accounts.create_user(name, username, email, password, is_admin)
-    return done(f"{person.name} can now sign in")
+    return done(f"{person.username} can now sign in")
 
 
 @router.post("/users/{user_id}")
@@ -113,14 +120,30 @@ def edit_user(
 def delete_user(user_id: int) -> Dict[str, str]:
     person = _person(user_id)
     accounts.delete_user(user_id)
-    return done(f"{person.name} was deleted")
+    return done(f"{person.username} was deleted")
+
+
+@router.post("/users/{user_id}/delete")
+def delete_user_with_calendars(
+    request: Request,
+    user_id: int,
+    new_owner: int = Form(0),
+    current_password: str = Form(""),
+) -> Dict[str, str]:
+    person = _person(user_id)
+    if not new_owner:
+        raise accounts.AccountError("Choose who gets the calendars.", "new_owner")
+    # It may show the admin calendars that were private, so a stolen session must not be enough
+    accounts.confirm_admin(request.state.user, current_password, request.state.session)
+    accounts.delete_user(user_id, new_owner)
+    return done(f"{person.username} was deleted")
 
 
 @router.delete("/users/{user_id}/sso")
 def disconnect_sso(user_id: int) -> Dict[str, str]:
     person = _person(user_id)
     accounts.disconnect_sso(user_id)
-    return done(f"Single sign-on disconnected from {person.name}")
+    return done(f"Single sign-on disconnected from {person.username}")
 
 
 @router.post("/invites")

@@ -6,9 +6,12 @@ import re
 import shutil
 import threading
 import unittest
+from typing import Any, Dict, List
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
+import database
 import main
 from config import DATA_DIR
 from database import get_source, update_settings
@@ -40,6 +43,20 @@ class AppTest(unittest.TestCase):
             update_settings({"setup_required": "0"})
 
     # -- helpers ---------------------------------------------------------
+
+    def start_from(self, version: int, rows: Dict[str, List[Any]]) -> None:
+        """Replace the database with an empty one from that version, holding these rows."""
+        for name in ("db.sqlite", "db.sqlite-wal", "db.sqlite-shm"):
+            (DATA_DIR / name).unlink(missing_ok=True)
+        with mock.patch("database._MIGRATIONS", database._MIGRATIONS[:version]):
+            database.init_db()
+        with database.connect() as conn:
+            for table, contents in rows.items():
+                conn.execute(f"DELETE FROM {table}")
+                for row in contents:
+                    values = dict(row)
+                    conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                                 list(values.values()))
 
     def wait(self) -> None:
         """Until background syncs are finished."""
