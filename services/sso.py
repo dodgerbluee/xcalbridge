@@ -133,6 +133,15 @@ def check(name: str, app_url: str, issuer: str, client_id: str, client_secret: s
     return Provider(name, app_url, issuer, client_id, client_secret, enabled, auto_join)
 
 
+def gives_access(provider: Provider) -> bool:
+    """Whether saving this changes who can sign in. A new name, or turning it off, does not."""
+    saved = get_provider()
+    if not saved or (provider.enabled and not saved.enabled):
+        return True
+    return ((saved.app_url, saved.issuer, saved.client_id, saved.client_secret)
+            != (provider.app_url, provider.issuer, provider.client_id, provider.client_secret))
+
+
 def save(provider: Provider) -> None:
     if provider.enabled:
         test(provider)

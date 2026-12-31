@@ -144,7 +144,7 @@ async function openDialog(url, opener) {
 function setUpConfirmation(box) {
     const grants = $$('[data-grants]', box.closest('form'));
     const update = () => {
-        box.hidden = !grants.some(input => input.type === 'checkbox' ? input.checked && !input.defaultChecked : input.value);
+        box.hidden = !grants.some(input => input.type === 'checkbox' ? input.checked && !input.defaultChecked : input.value !== input.defaultValue);
     };
     grants.forEach(input => input.addEventListener('input', update));
 }
@@ -230,9 +230,9 @@ function showError(form, message, field) {
     summary.hidden = false;
 }
 
-function firstProblem(form) {
+function firstProblem(form, except) {
     for (const input of form.elements) {
-        if (!input.offsetParent || !input.willValidate) continue;
+        if (input.name === except || !input.offsetParent || !input.willValidate) continue;
         if (input.validity.valueMissing) return [input, input.tagName === 'SELECT' ? 'Choose one.' : 'Fill this in.'];
         if (!input.validity.valid) return [input, input.validationMessage];
     }
@@ -444,12 +444,13 @@ async function testForm(button) {
     const form = button.form, result = $('.test-result', form);
     clearErrors(form);
     result.textContent = '';
-    const problem = firstProblem(form);
+    const problem = firstProblem(form, 'current_password'); // testing changes nothing
     if (problem) {
         showError(form, problem[1], problem[0].name);
         return;
     }
     const body = new FormData(form);
+    body.delete('current_password');
     const restore = busy(form.closest('dialog'), button, 'Testing…');
     let message, field, good = false;
     try {

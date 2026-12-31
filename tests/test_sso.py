@@ -89,7 +89,7 @@ class SsoTests(AppTest):
 
     def configure(self, path="/admin/sign-in/sso", **changes):
         data = {"name": "Example ID", "app_url": APP, "issuer": self.idp.issuer, "client_id": "calendars",
-                "client_secret": SECRET, "enabled": "true", **changes}
+                "client_secret": SECRET, "enabled": "true", "current_password": PASSWORD, **changes}
         return self.send("POST", path, data=data)
 
     def set_up(self, **changes):
@@ -409,6 +409,60 @@ class SsoTests(AppTest):
         self.assertEqual(self.send("POST", "/admin/sign-in/sso/test").status_code, 200)
         self.assertEqual(self.send("DELETE", "/admin/sign-in/sso").status_code, 200)
         self.assertIsNone(sso.get_provider())
+
+    def stored(self):
+        with connect() as conn:
+            return [tuple(row) for row in conn.execute("SELECT * FROM sso")]
+
+    def test_changing_who_can_sign_in_needs_the_admins_password(self):
+        off, on = {"enabled": ""}, {"enabled": "true", "client_secret": ""}
+        # What is saved first, and the change
+        cases = [(None, {}), (None, off), (off, on), (off, {**off, "issuer": self.idp.base + "/other"}),
+                 (off, {**off, "client_id": "other"}), (off, {**off, "client_secret": "another"}), (off, off),
+                 (off, {**off, "client_secret": "", "app_url": "https://calendars.example.com"})]
+        for saved, change in cases:
+            sso.remove()
+            if saved is not None:
+                self.set_up(**saved)
+            before = self.stored()
+            for given in ("", "wrong password"):
+                accounts._failures.clear()
+                with mock.patch("services.sso._ask", side_effect=AssertionError("asked the provider")):
+                    answer = self.configure(**{**change, "current_password": given})
+                self.assertEqual((answer.status_code, answer.json()["field"]), (400, "current_password"), change)
+                self.assertEqual(self.stored(), before, change)
+            self.assertEqual(self.configure(**change).status_code, 200, change)
+            self.assertNotEqual(self.stored(), before, change)
+        # Over the limit, even the right one is refused
+        self.set_up(**off)
+        before = self.stored()
+        accounts._failures.clear()
+        codes = [self.configure(**on, current_password="wrong").status_code for _ in range(10)] + [self.configure(**on).status_code]
+        self.assertEqual(codes, [400] * 10 + [429])
+        self.assertEqual(self.stored(), before)
+
+    def test_renaming_or_turning_it_off_does_not(self):
+        self.set_up()
+        with mock.patch("services.accounts._matches", side_effect=AssertionError("asked")):
+            for change in ({"name": "Another name"}, {"enabled": ""}, {"enabled": "", "name": "Third"}):
+                answer = self.configure(client_secret="", current_password="", **change)
+                self.assertEqual(answer.status_code, 200, answer.text)
+            self.assertEqual(self.configure("/admin/sign-in/sso/try", current_password="").status_code, 200)
+        self.assertFalse(sso.get_provider().enabled)
+
+    def test_an_admin_without_a_password_cannot_change_it(self):
+        self.set_up(enabled="")
+        with connect() as conn:
+            conn.execute("UPDATE users SET password_hash = ''")
+        before = self.stored()
+        for change in ({}, {"enabled": "", "client_id": "other"}):
+            for given in ("", PASSWORD):
+                self.assertIn("another instance admin", self.configure(**{**change, "current_password": given}).json()["detail"])
+        self.assertEqual(self.stored(), before)
+        page = self.client.get("/admin/sign-in/sso").text
+        self.assertIn("Your account has no password", page)
+        self.assertNotIn('name="current_password"', page)
+        self.assertEqual(self.configure(enabled="", client_secret="", name="Another name").status_code, 200)
 
     def test_another_address_of_the_app_is_explained(self):
         self.set_up(app_url="https://calendars.example.com")
