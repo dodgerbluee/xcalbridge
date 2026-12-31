@@ -4,7 +4,7 @@
 {% block content %}
 <form class="card" action="/invite/{{ token }}" method="post" data-save novalidate>
     <h1>Create your account</h1>
-    <p>You were invited to look after the calendars in this app.</p>
+    <p>You were invited to keep calendars in this app. Others see yours only if you share them.</p>
     {{ ui.field("name", "Name", autocomplete="name", extra="autofocus") }}
     {{ ui.field("username", "Username", autocomplete="username", required=True, hint="You sign in with it.", extra='autocapitalize="none" spellcheck="false"') }}
     {{ ui.field("password", "Password", type="password", autocomplete="new-password", required=True, hint="At least %d characters."|format(min_password)) }}

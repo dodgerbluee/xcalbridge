@@ -619,7 +619,12 @@ document.addEventListener('click', async event => {
     const data = button.dataset;
     if (button.id === 'menu-button') toggleMenu($('#menu-items').hidden);
     else if ('close' in data) dismiss(button.closest('dialog'));
-    else if (data.dialog) openDialog(data.dialog, button);
+    else if (data.dialog) {
+        // One that leads to another makes way for it
+        const parent = button.closest('dialog');
+        if (parent) await dismiss(parent);
+        if (!parent?.isConnected) openDialog(data.dialog, parent ? document.getElementById(parent.openerId) : button);
+    }
     else if (data.confirm) {
         let result;
         const parent = button.closest('dialog');

@@ -3,10 +3,11 @@
 import json
 import logging
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Dict, Iterator, Optional
+from typing import Dict, Iterator, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 from config import DB_PATH, DEFAULT_TIMEZONE, FEEDS_DIR, SYNC_INTERVAL_HOURS
@@ -73,6 +74,9 @@ _EXISTING_INSTALL_SETTINGS: Dict[str, str] = {
     "setup_required": "0",
 }
 
+# Whose the calendars without an owner are. A migration uses it, so it cannot change any more
+_FIRST_ADMIN = "(SELECT id FROM users WHERE is_admin = 1 ORDER BY disabled, created_at, id LIMIT 1)"
+
 # Forward only. Never edit an entry once it is released; add another.
 _MIGRATIONS = [
     """
@@ -134,6 +138,45 @@ _MIGRATIONS = [
         image BLOB NOT NULL,
         version TEXT NOT NULL
     );
+    """,
+    # Each calendar belongs to one account. What was here before belongs to the first admin who can sign in,
+    # and without accounts to nobody until there is one. Deleting an account never deletes or orphans a calendar.
+    f"""
+    ALTER TABLE sources ADD COLUMN owner_id INTEGER REFERENCES users(id);
+    UPDATE sources SET owner_id = {_FIRST_ADMIN};
+    CREATE INDEX sources_owner ON sources(owner_id);
+    CREATE TABLE shares (
+        source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        can_edit INTEGER NOT NULL,
+        PRIMARY KEY (source_id, user_id)
+    );
+    CREATE INDEX shares_user ON shares(user_id);
+    CREATE TABLE pending_links (
+        token_hash TEXT PRIMARY KEY,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL,
+        next TEXT NOT NULL,
+        ends INTEGER NOT NULL,
+        UNIQUE (issuer, subject)
+    );
+    CREATE TRIGGER pending_links_end_with_the_account
+    AFTER UPDATE OF username, password_hash, is_admin, disabled ON users
+    WHEN (OLD.username, OLD.password_hash, OLD.is_admin, OLD.disabled)
+        IS NOT (NEW.username, NEW.password_hash, NEW.is_admin, NEW.disabled)
+    BEGIN
+        DELETE FROM pending_links WHERE user_id = NEW.id;
+    END;
+    CREATE TRIGGER pending_links_end_with_the_provider AFTER INSERT ON sso
+    BEGIN
+        DELETE FROM pending_links;
+    END;
+    CREATE TRIGGER pending_links_end_without_a_provider AFTER DELETE ON sso
+    BEGIN
+        DELETE FROM pending_links;
+    END;
     """,
 ]
 
@@ -248,13 +291,15 @@ def _row_to_source(row: sqlite3.Row) -> Source:
 # CRUD
 # ---------------------------------------------------------------------------
 
-def list_sources() -> list:
+def list_sources() -> List[Source]:
+    """Everyone's calendars, for work in the background. Pages and the API use services/calendars.py."""
     with _get_conn() as conn:
         rows = conn.execute("SELECT * FROM sources ORDER BY created_at DESC").fetchall()
     return [_row_to_source(r) for r in rows]
 
 
 def get_source(source_id: int) -> Optional[Source]:
+    """Any calendar, whoever it belongs to. Pages and the API use services/calendars.py."""
     with _get_conn() as conn:
         row = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
     return _row_to_source(row) if row else None
@@ -266,8 +311,11 @@ def get_source_by_slug(slug: str) -> Optional[Source]:
     return _row_to_source(row) if row else None
 
 
-def unique_slug(slug: str) -> str:
+def unique_slug(slug: str, known: Optional[Set[str]] = None) -> str:
     """Return the slug, or slug_2 and so on when that feed address is in use.
+
+    `known` holds the addresses this person can see. Counting on from someone else's calendar
+    would tell how many there are, so then the address ends in random letters instead.
 
     A feed file without a source is the old address of a calendar that an
     earlier version renamed. Someone may still subscribe to it.
@@ -275,24 +323,26 @@ def unique_slug(slug: str) -> str:
     candidate, number = slug, 1
     while get_source_by_slug(candidate) or (FEEDS_DIR / f"{candidate}.ics").exists():
         number += 1
-        candidate = f"{slug}_{number}"
+        candidate = f"{slug}_{number}" if known is None or candidate in known else f"{slug}_{secrets.token_hex(4)}"
     return candidate
 
 
-def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] = None) -> Source:
+def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] = None,
+                  owner_id: Optional[int] = None) -> Source:
+    """Without accounts there is no owner. If the first admin was created just now, it is theirs."""
     now = datetime.now(timezone.utc).isoformat()
     mapping_json = json.dumps(data.column_mapping) if data.column_mapping else "{}"
     duration = data.default_duration_minutes or 90
     with _get_conn() as conn:
         cur = conn.execute(
-            """INSERT INTO sources (name, slug, source_type, source_url, upload_filename,
+            f"""INSERT INTO sources (name, slug, source_type, source_url, upload_filename,
                column_mapping, kid_name, sport, season, year, default_duration_minutes,
-               events_json, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+               events_json, owner_id, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, {_FIRST_ADMIN}), 'pending', ?, ?)""",
             (data.name, slug, data.source_type, data.source_url, upload_filename,
              mapping_json, data.kid_name or None, data.sport or None,
              data.season or None, data.year, duration,
-             data.events_json, now, now),
+             data.events_json, owner_id, now, now),
         )
         source_id = cur.lastrowid
     created = get_source(source_id or 0)

@@ -1,7 +1,8 @@
 """Single sign-on with any OpenID Connect provider.
 
 Authorization code flow with PKCE, state and nonce. A person is recognised by the
-provider's address and the subject it gives them, never by a matching name.
+provider's address and the subject it gives them, never by a matching name. When the name
+of someone new matches an account, the password of that account connects the two.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ CALLBACK = "/sign-in/sso/callback"
 COOKIE = "xcalbridge_sso"
 COOKIE_PATH = "/sign-in/sso"
 COOKIE_SECONDS = 600
+CONNECT = "/sign-in/sso/connect"
+CONNECT_COOKIE = "xcalbridge_connect"
 
 # Only signatures made with the provider's own private key
 _ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]
@@ -56,6 +59,18 @@ class NotConnected(Exception):
 
 class Disabled(Exception):
     pass
+
+
+class AskAdmin(Exception):
+    """An account has this person's name, and no password could connect it."""
+
+
+class NameTaken(Exception):
+    """An account has this person's name. Its password connects it, with this token to continue."""
+
+    def __init__(self, token: str) -> None:
+        super().__init__()
+        self.token = token
 
 
 @dataclass(frozen=True)
@@ -326,20 +341,34 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def sign_in(provider: Provider, claims: Claims) -> accounts.User:
-    """The account connected to this person, or a new one if the provider may add people."""
+def sign_in(provider: Provider, claims: Claims, next_page: str = "/") -> accounts.User:
+    """The account connected to this person, or a new one if the provider may add people.
+
+    An account that already has their name is never connected by itself, and nobody gets a second one beside it.
+    """
+    wanted = _username(claims)
+    token = ""
     who = (provider.issuer, claims.subject)
     with connect(immediate=True) as conn:
         row = conn.execute("SELECT user_id FROM identities WHERE issuer = ? AND subject = ?", who).fetchone()
         blocked = conn.execute("SELECT 1 FROM blocked_identities WHERE issuer = ? AND subject = ?", who).fetchone()
+        same_name = None if row else conn.execute(
+            "SELECT users.*, identities.subject FROM users LEFT JOIN identities ON identities.user_id = users.id "
+            "WHERE users.username = ?", (wanted,)).fetchone()
         if row:
             user_id = row["user_id"]
+        elif same_name:
+            if same_name["disabled"] or not same_name["password_hash"] or same_name["subject"] is not None:
+                raise AskAdmin
+            token = _wait_for_password(conn, provider, claims, same_name["id"], next_page)
         elif provider.auto_join and not blocked:
-            user_id = _add_person(conn, claims)
+            user_id = _add_person(conn, claims, wanted)
             conn.execute("INSERT INTO identities (issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)",
                          (*who, user_id, _now()))
         else:
             raise NotConnected
+    if token:  # after the transaction, or it would be undone
+        raise NameTaken(token)
     user = accounts.get_user(user_id)
     if not user:
         raise NotConnected
@@ -348,12 +377,13 @@ def sign_in(provider: Provider, claims: Claims) -> accounts.User:
     return user
 
 
-def _add_person(conn: sqlite3.Connection, claims: Claims) -> int:
-    wanted = re.sub(r"[^A-Za-z0-9._@-]", "", claims.username or claims.name).lstrip("._@-")[:50] or "user"
-    username = wanted
-    # A name that is taken belongs to someone else, however alike the two look
-    while conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-        username = f"{wanted}-{secrets.token_hex(3)}"
+def _username(claims: Claims) -> str:
+    """The username this person has or would get here. Empty if the provider gave no name that can be one."""
+    return re.sub(r"[^A-Za-z0-9._@-]", "", claims.username or claims.name).lstrip("._@-")[:accounts.MAX_USERNAME]
+
+
+def _add_person(conn: sqlite3.Connection, claims: Claims, username: str) -> int:
+    username = username or f"user-{secrets.token_hex(4)}"
     name = " ".join(claims.name.split())[:100] or username
     added = conn.execute("INSERT INTO users (username, name, password_hash, created_at) VALUES (?, ?, '', ?)",
                          (username, name, _now())).lastrowid
@@ -372,3 +402,70 @@ def link(provider: Provider, claims: Claims, user_id: int) -> bool:
                      (*who, user_id, _now()))
         conn.execute("DELETE FROM blocked_identities WHERE issuer = ? AND subject = ?", who)
     return True
+
+
+# ---------------------------------------------------------------------------
+# Connecting an account that has the same name
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class PendingLink:
+    user_id: int
+    username: str
+    next_page: str
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _wait_for_password(conn: sqlite3.Connection, provider: Provider, claims: Claims, user_id: int, next_page: str) -> str:
+    """Remember who the provider let in, and return the token for this browser's cookie. Only its hash is stored.
+
+    The database drops these when the account's name, password, role or enabled state changes,
+    and when the provider does. See the triggers in database.py.
+    """
+    token = secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM pending_links WHERE ends <= ? OR (issuer = ? AND subject = ?)",
+                 (int(time.time()), provider.issuer, claims.subject))
+    conn.execute(
+        "INSERT INTO pending_links (token_hash, issuer, subject, user_id, revision, next, ends) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (_hash(token), provider.issuer, claims.subject, user_id, provider.revision, next_page, int(time.time()) + COOKIE_SECONDS))
+    return token
+
+
+_OPEN_LINK = (
+    "FROM pending_links JOIN users ON users.id = pending_links.user_id "
+    "JOIN sso ON sso.enabled = 1 AND sso.issuer = pending_links.issuer AND sso.revision = pending_links.revision "
+    "WHERE pending_links.token_hash = ? AND pending_links.ends > ? AND users.disabled = 0"
+)
+
+
+def pending_link(token: str) -> Optional[PendingLink]:
+    with connect() as conn:
+        row = conn.execute(f"SELECT pending_links.*, users.username {_OPEN_LINK}", (_hash(token), int(time.time()))).fetchone()
+    return PendingLink(row["user_id"], row["username"], row["next"]) if row else None
+
+
+def connect_pending(token: str, user_id: int) -> bool:
+    """Connect the two, after the account's password was given. Works once. False if it is too late.
+
+    This also lets in someone whose earlier account an admin deleted: the password shows whose account this is.
+    """
+    with connect(immediate=True) as conn:
+        row = conn.execute(f"SELECT pending_links.* {_OPEN_LINK}", (_hash(token), int(time.time()))).fetchone()
+        if not row or row["user_id"] != user_id:
+            return False
+        conn.execute("DELETE FROM pending_links WHERE token_hash = ?", (row["token_hash"],))
+        who = (row["issuer"], row["subject"])
+        if conn.execute("SELECT 1 FROM identities WHERE (issuer = ? AND subject = ?) OR user_id = ?", (*who, user_id)).fetchone():
+            return False
+        conn.execute("INSERT INTO identities (issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)", (*who, user_id, _now()))
+        conn.execute("DELETE FROM blocked_identities WHERE issuer = ? AND subject = ?", who)
+    logger.info("Single sign-on was connected with the password of the account")
+    return True
+
+
+def cancel_pending(token: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM pending_links WHERE token_hash = ?", (_hash(token),))

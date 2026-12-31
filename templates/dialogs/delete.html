@@ -1,6 +1,6 @@
 {% import "macros.html" as ui %}
 <div class="danger-dialog">
-{% call ui.dialog("Delete your account?", "/settings/account/delete", "Delete account", "compact", "You can no longer sign in. The calendars and their feeds stay.") %}
+{% call ui.dialog("Delete your account?", "/settings/account/delete", "Delete account", "compact", "You can no longer sign in, and this cannot be undone. Delete your calendars first.") %}
 {{ ui.field("current_password", "Current password", type="password", autocomplete="current-password", required=True) }}
 {% endcall %}
 </div>
