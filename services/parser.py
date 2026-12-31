@@ -15,6 +15,7 @@ import pandas as pd
 from config import MAX_COLUMNS, MAX_ROWS, MAX_UNPACKED_SIZE
 from models import EventData
 from services.errors import UserError
+from services.excel import TOO_LARGE, read_excel
 
 
 def is_upload(source_type: str) -> bool:
@@ -140,6 +141,8 @@ def _read_csv(data: bytes) -> pd.DataFrame:
     # latin-1 accepts every byte, so this always finds an encoding
     for encoding in ("utf-8", "latin-1"):
         try:
+            if len(pd.read_csv(io.BytesIO(data), encoding=encoding, nrows=0).columns) > MAX_COLUMNS:
+                raise UserError(TOO_LARGE)
             return pd.read_csv(io.BytesIO(data), encoding=encoding, nrows=MAX_ROWS + 1)
         except UnicodeDecodeError:
             continue
@@ -162,11 +165,11 @@ def read_spreadsheet_from_bytes(data: bytes, source_type: str) -> pd.DataFrame:
         from services.pdf import pdf_to_dataframe
         df = pdf_to_dataframe(data)
     elif is_excel(source_type):
-        df = pd.read_excel(io.BytesIO(data), engine="openpyxl", nrows=MAX_ROWS + 1)
+        df = read_excel(data)
     else:
         df = _read_csv(data)
     if len(df) > MAX_ROWS or len(df.columns) > MAX_COLUMNS:
-        raise UserError(f"That file is too large. The limit is {MAX_ROWS:,} rows and {MAX_COLUMNS} columns.")
+        raise UserError(TOO_LARGE)
     df.columns = [str(c).strip() for c in df.columns]
     return df
 
