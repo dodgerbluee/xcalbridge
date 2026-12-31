@@ -160,7 +160,7 @@ curl -u USERNAME:PASSWORD http://localhost:8080/api/sources
 
 ## Development
 
-Needs Python 3.12, and Tesseract to read scanned PDFs.
+Needs Python 3.12 or newer, and Tesseract to read scanned PDFs.
 
 ```bash
 pip install -r requirements-dev.txt
