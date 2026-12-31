@@ -388,6 +388,8 @@ class SlowFileTests(AppTest):
 
 
 class _Site(BaseHTTPRequestHandler):
+    data = CSV
+
     def do_GET(self):
         if self.path == "/away":
             self.send_response(302)
@@ -396,7 +398,7 @@ class _Site(BaseHTTPRequestHandler):
             return
         self.send_response(200 if self.path == "/a.csv" else 404)
         self.end_headers()
-        self.wfile.write(CSV)
+        self.wfile.write(self.data)
 
     def log_message(self, *args):
         pass
@@ -567,6 +569,29 @@ class LinkTests(AppTest):
             self.assertIn("full link", self.refused(url), url)
         with mock.patch("services.fetch.MAX_UPLOAD_SIZE", 10):
             self.assertIn("larger than", self.refused(self.site + "/a.csv"))
+
+    def test_a_corrected_time_replaces_the_event(self):
+        """An earlier version read "6:30 PM" as 06:30. The next sync must not leave both."""
+        update_settings({"allow_private_links": "1"})
+        with mock.patch.object(_Site, "data", CSV.replace(b"18:00", b"6:30 PM")):
+            with mock.patch("services.parser._parse_time", return_value="06:30"):
+                self.add_calendar(source_type="csv_url", source_url=self.site + "/a.csv")
+            wrong = self.client.get(FEED).text
+            sync.sync_all_sources()
+            right = self.client.get(FEED).text
+            sync.sync_all_sources()
+        self.assertEqual([event["start_time"] for event in json.loads(self.source().events_json)], ["18:30", "10:00"])
+        self.assertEqual((wrong.count("BEGIN:VEVENT"), right.count("BEGIN:VEVENT")), (2, 2))
+        self.assertIn("T123000Z", wrong)    # 6:30 in Chicago
+        self.assertNotIn("T123000Z", right)
+        self.assertIn("20270306T003000Z", right)
+
+        def ids(feed):
+            return set(re.findall("UID:(.*)", feed))
+
+        # A calendar app sees the old event leave the feed and a new one arrive
+        self.assertEqual(len(ids(wrong) | ids(right)), 4)
+        self.assertEqual(ids(self.client.get(FEED).text), ids(right))
 
     def test_sync_from_a_link(self):
         update_settings({"allow_private_links": "1"})

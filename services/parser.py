@@ -254,7 +254,7 @@ def _parse_time(value: Any) -> Optional[str]:
         return None
 
     # Strip trailing timezone abbreviations (e.g. "11:00 CST", "6:30 PM EDT")
-    s = re.sub(r"\s+[A-Z]{2,5}$", "", s)
+    s = re.sub(r"\s+(?!(?:AM|PM)$)[A-Z]{2,5}$", "", s)
 
     for fmt in _TIME_FORMATS:
         try:
