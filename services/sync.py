@@ -12,6 +12,7 @@ from typing import List
 from config import FEEDS_DIR, UPLOADS_DIR
 from models import Source
 from services.errors import UserError
+from services.logs import shown
 from services.reader import TOO_SLOW
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,6 @@ def _sync(source: Source) -> None:
             # Persist the detected mapping so future syncs use it
             update_column_mapping(source.id, mapping)
 
-        logger.info("Calendar '%s' column mapping: %s", source.name, mapping)
         events = dataframe_to_events(df, mapping)
         if not events:
             raise UserError("No events were found. Check the column mapping.")
@@ -132,13 +132,13 @@ def _sync(source: Source) -> None:
         )
         update_source_events(source.id, events_to_json(events))
         update_source_status(source.id, "synced", last_sync=datetime.now(timezone.utc).isoformat())
-        logger.info("Synced '%s' (%d events)", source.name, len(events))
+        logger.info("Synced calendar %d", source.id)
 
     except UserError as exc:
-        logger.warning("Could not sync '%s': %s", source.name, exc)
+        logger.warning("Could not sync calendar %d: %s", source.id, exc, extra=shown(f"Could not sync calendar {source.id}"))
         update_source_status(source.id, "error", error_message=str(exc))
     except Exception as exc:
-        logger.exception("Could not sync '%s'", source.name)
+        logger.exception("Could not sync calendar %d", source.id)
         update_source_status(source.id, "error", error_message=f"Something went wrong: {exc}")
 
 
@@ -161,7 +161,7 @@ def rewrite_feeds() -> None:
                     generate_ics(events, source.id, source.name, source.slug,
                                  duration_minutes=source.default_duration_minutes)
             except Exception:
-                logger.exception("Could not rewrite the feed of '%s'", source.name)
+                logger.exception("Could not rewrite the feed of calendar %d", source.id)
 
 
 def sync_all_sources() -> None:
@@ -176,7 +176,7 @@ def sync_all_sources() -> None:
     # A file that took too long goes last, and only one of them each time. An uploaded one never changes.
     slow = [source for source in slow if source.source_type.endswith("_url")]
     sources += sorted(slow, key=lambda source: source.updated_at)[:1]
-    logger.info("Starting scheduled sync for %d calendar(s)", len(sources))
+    logger.info("Starting scheduled sync")
     for source in sources:
         sync_source(source)
     logger.info("Scheduled sync complete")

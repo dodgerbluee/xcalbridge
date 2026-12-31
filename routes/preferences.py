@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from database import get_all_settings, update_settings
 from models import EVENT_DURATION_OPTIONS
-from services import accounts, ai, avatars, sso, transfer, venues
+from services import accounts, ai, avatars, calendars, sso, transfer, venues
 from services.errors import UserError
 from services.access import COOKIE, require_admin, set_attempt, set_device_cookie
 from services.scheduler import reschedule_sync
@@ -53,8 +53,8 @@ def settings_home() -> Response:
 
 
 @router.get("/export")
-def export_calendars() -> Response:
-    return JSONResponse(transfer.export(), headers={
+def export_calendars(request: Request) -> Response:
+    return JSONResponse(transfer.export(calendars.owned(request)), headers={
         "Content-Disposition": f'attachment; filename="xcalbridge-{date.today().isoformat()}.json"',
     })
 
@@ -65,8 +65,9 @@ def import_dialog(request: Request) -> Response:
 
 
 @router.post("/import")
-def import_calendars(file: UploadFile = File(...)) -> Dict[str, str]:
-    added, skipped, moved = transfer.import_calendars(read_upload(file))
+def import_calendars(request: Request, file: UploadFile = File(...)) -> Dict[str, str]:
+    added, skipped, moved = transfer.import_calendars(
+        read_upload(file), calendars.owner_id(request), calendars.known_slugs(request))
     parts = [f"{added} calendar{'' if added == 1 else 's'} added"]
     if skipped:
         parts.append(f"{skipped} already here")

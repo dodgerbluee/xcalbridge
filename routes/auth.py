@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from services import accounts, invites, sso
-from services.access import COOKIE, DEVICE_COOKIE, client_address, set_attempt, set_cookie
+from services.access import COOKIE, DEVICE_COOKIE, client_address, is_https, set_attempt, set_cookie
 from services.errors import UserError
 from services.web import done, render
 
@@ -107,7 +107,7 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
     attempt = sso.read_attempt(request.cookies.get(sso.COOKIE, ""))
     linking = bool(attempt.get("link"))
     page = "/settings/account" if linking else "/sign-in"
-    provider, user = sso.active_provider(), None
+    provider, user, pending = sso.active_provider(), None, ""
     try:
         if not provider:
             raise sso.SsoError("It is off.")
@@ -118,7 +118,7 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
                 raise sso.SsoError("The person who asked to connect is not signed in any more.")
             page += "?sso=connected" if sso.link(provider, claims, request.state.user.id) else "?sso=used"
         else:
-            user = sso.sign_in(provider, claims)
+            user = sso.sign_in(provider, claims, _local_page(attempt["next"]))
             page = _local_page(attempt["next"])
     except sso.SsoError as exc:
         logger.warning("Single sign-on failed: %s", exc)
@@ -127,12 +127,58 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
         page += "?sso=unknown"
     except sso.Disabled:
         page += "?sso=disabled"
+    except sso.AskAdmin:
+        page += "?sso=ask"
+    except sso.NameTaken as taken:
+        page, pending = sso.CONNECT, taken.token
     response = RedirectResponse(page, status_code=303)
     response.delete_cookie(sso.COOKIE, path=sso.COOKIE_PATH)
+    if pending:
+        response.set_cookie(sso.CONNECT_COOKIE, pending, max_age=sso.COOKIE_SECONDS, path=sso.COOKIE_PATH,
+                            httponly=True, samesite="lax", secure=is_https(request))
     if user:
         if request.state.session:
             accounts.end_session(request.state.session.token_hash)
         set_cookie(request, response, user)
+    return response
+
+
+@router.get(sso.CONNECT)
+def connect_page(request: Request) -> Response:
+    """For someone new from the provider whose name an account here already has."""
+    waiting = sso.pending_link(request.cookies.get(sso.CONNECT_COOKIE, ""))
+    if not waiting:
+        return RedirectResponse("/sign-in?sso=late", status_code=303)
+    return render(request, "connect.html", username=waiting.username)
+
+
+@router.post(sso.CONNECT)
+def connect_account(request: Request, password: str = Form("")) -> Response:
+    token = request.cookies.get(sso.CONNECT_COOKIE, "")
+    waiting = sso.pending_link(token)
+    too_late = UserError("This took too long, or something changed. Cancel, then sign in again.")
+    if not waiting:
+        raise too_late
+    try:
+        # The same check and the same limits as signing in
+        user = accounts.authenticate(waiting.username, password, client_address(request),
+                                     request.cookies.get(DEVICE_COOKIE, ""), rehash=False)
+    except accounts.TooManyAttempts:
+        raise
+    except accounts.AccountError:
+        raise accounts.AccountError("That is not the password of this account.", "password") from None
+    if user.id != waiting.user_id or not sso.connect_pending(token, user.id):
+        raise too_late
+    response = _signed_in(request, user, waiting.next_page)
+    response.delete_cookie(sso.CONNECT_COOKIE, path=sso.COOKIE_PATH)
+    return response
+
+
+@router.post(sso.CONNECT + "/cancel")
+def cancel_connecting(request: Request) -> Response:
+    sso.cancel_pending(request.cookies.get(sso.CONNECT_COOKIE, ""))
+    response = JSONResponse(done(goto="/sign-in"))
+    response.delete_cookie(sso.CONNECT_COOKIE, path=sso.COOKIE_PATH)
     return response
 
 

@@ -18,6 +18,7 @@ import httpx
 from config import DATA_DIR, VERSION
 from database import get_setting, list_sources, update_settings
 from services.errors import UserError
+from services.logs import shown
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ def _nominatim_search(query: str) -> Optional[str]:
     except LookupUnavailable:
         raise
     except Exception as exc:
-        logger.info("Address lookup failed for %r: %s", query, exc)
+        logger.info("Address lookup failed for %r: %s", query, exc, extra=shown("An address lookup failed"))
         return None
 
     if not hits:

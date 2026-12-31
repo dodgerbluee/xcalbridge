@@ -1,0 +1,16 @@
+{% import "macros.html" as ui %}
+<div class="danger-dialog">
+{% call ui.dialog("Delete " ~ person.username ~ "?", "/admin/users/%d/delete"|format(person.id), "Delete user", "compact", person.username ~ " still has calendars. Their feeds keep working if someone else gets them.") %}
+<div class="field">
+    <label for="f-new_owner">Who gets the calendars?</label>
+    <select id="f-new_owner" name="new_owner" required aria-describedby="h-new_owner">
+        <option value="">Choose a person</option>
+        {% for other in others %}<option value="{{ other.id }}">{{ other.username }}</option>{% endfor %}
+    </select>
+    {% set hint = "They see all of these calendars from then on." %}
+    <small id="h-new_owner" data-hint="{{ hint }}">{{ hint }}</small>
+</div>
+{{ ui.confirm_admin(user, always=True) }}
+<p class="muted">{{ person.username }} can no longer sign in, and this cannot be undone. To keep the account for later, turn on Disabled instead.</p>
+{% endcall %}
+</div>
