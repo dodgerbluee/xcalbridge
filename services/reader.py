@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from config import MAX_READ_SECONDS
 from services.errors import UserError
+from services.logs import shown
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -46,7 +47,7 @@ def read_apart(data: bytes, source_type: str) -> pd.DataFrame:
     if kind == "mistake":
         raise UserError(result)
     if kind == "error":
-        logger.error("Could not read a file:\n%s", details)
+        logger.error("Could not read a file:\n%s", details, extra=shown("Could not read a file"))
         raise RuntimeError(result)
     return result
 

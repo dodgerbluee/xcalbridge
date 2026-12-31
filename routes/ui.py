@@ -8,14 +8,13 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from config import UPLOADS_DIR
 from database import (
     create_source,
     delete_source,
     get_setting,
-    get_source,
-    list_sources,
     unique_slug,
     update_source,
 )
@@ -30,7 +29,7 @@ from models import (
     build_calendar_name,
 )
 from routes.preferences import with_current
-from services import avatars
+from services import avatars, calendars
 from services.enrich import enrich_events, events_from_json
 from services.errors import UserError
 from services.parser import (
@@ -105,7 +104,7 @@ def _saved_events(source: Source) -> List[Dict[str, Any]]:
     try:
         events = [e.model_dump() for e in events_from_json(source.events_json or "[]")]
     except ValueError:
-        logger.warning("Could not read the saved events of '%s'", source.name, exc_info=True)
+        logger.warning("Could not read the saved events of calendar %d", source.id, exc_info=True)
         return []
     return sorted(events, key=lambda e: (e["date"], e["start_time"] or ""))
 
@@ -124,13 +123,6 @@ def _edited_events(events_json: Optional[str], duration_minutes: int) -> List[Ev
     return events
 
 
-def _source(source_id: int) -> Source:
-    source = get_source(source_id)
-    if not source:
-        raise HTTPException(404, "That calendar no longer exists.")
-    return source
-
-
 def _columns(source: Source) -> List[str]:
     """Columns to offer in the edit dialog, always including the ones in use."""
     columns: List[str] = []
@@ -139,7 +131,7 @@ def _columns(source: Source) -> List[str]:
         try:
             columns = list(read_spreadsheet(UPLOADS_DIR / source.upload_filename, source.source_type).columns)
         except Exception:
-            logger.info("Could not read the columns of '%s'", source.name, exc_info=True)
+            logger.info("Could not read the columns of calendar %d", source.id, exc_info=True)
     return list(dict.fromkeys([*columns, *filter(None, source.column_mapping.values())]))
 
 
@@ -161,7 +153,7 @@ def _form(request: Request, source: Optional[Source] = None) -> HTMLResponse:
 
 def _home(request: Request, dialog: str = "") -> HTMLResponse:
     counts = {}
-    sources = list_sources()
+    sources = calendars.visible(request)
     for source in sources:
         counts[source.id] = len(_saved_events(source))
     return render(request, "dashboard.html", sources=sources, counts=counts, dialog=dialog)
@@ -188,18 +180,18 @@ def new_source_form(request: Request) -> Response:
 
 @router.get("/sources/{source_id}/edit")
 def edit_source(request: Request, source_id: int) -> Response:
-    _source(source_id)
+    calendars.find(request, source_id, "edit")
     return _home(request, dialog=f"/sources/{source_id}/form")
 
 
 @router.get("/sources/{source_id}/form")
 def edit_source_form(request: Request, source_id: int) -> Response:
-    return _form(request, _source(source_id))
+    return _form(request, calendars.find(request, source_id, "edit"))
 
 
 @router.get("/sources/{source_id}/events")
 def source_events(request: Request, source_id: int) -> Response:
-    source = _source(source_id)
+    source = calendars.find(request, source_id)
     return render(request, "calendar.html", source=source, events=_saved_events(source))
 
 
@@ -219,6 +211,7 @@ def _check_required(kid_name: Optional[str], sport: Optional[str], season: Optio
 
 @router.post("/sources/create")
 def create_source_form(
+    request: Request,
     source_type: str = Form(""),
     source_url: Optional[str] = Form(None),
     kid_name: Optional[str] = Form(None),
@@ -241,7 +234,7 @@ def create_source_form(
     source_url = check_source(source_type, source_url)
     edited = _edited_events(events_json, default_duration_minutes or 90)
     name = _composed_calendar_name(kid_name, sport, season, year)
-    slug = unique_slug(slugify(name))
+    slug = unique_slug(slugify(name), calendars.known_slugs(request))
     mapping = _mapping_from_form(
         col_event_name, col_date, col_start_time, col_end_time,
         col_location, col_description, col_home_team, col_away_team,
@@ -263,7 +256,7 @@ def create_source_form(
         season=_blank(season),
         year=_resolve_year(year),
         default_duration_minutes=default_duration_minutes or 90,
-    ), slug, upload_filename)
+    ), slug, upload_filename, owner_id=calendars.owner_id(request))
 
     if edited:
         publish_events(source, edited)
@@ -274,6 +267,7 @@ def create_source_form(
 
 @router.post("/sources/{source_id}/update")
 def update_source_form(
+    request: Request,
     source_id: int,
     source_type: str = Form(""),
     source_url: Optional[str] = Form(None),
@@ -293,7 +287,7 @@ def update_source_form(
     col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, str]:
-    existing = _source(source_id)
+    existing = calendars.find(request, source_id, "edit")
     _check_required(kid_name, sport, season)
     source_url = check_source(source_type, source_url)
     edited = _edited_events(events_json, default_duration_minutes or 90)
@@ -331,17 +325,60 @@ def update_source_form(
 
 
 @router.delete("/sources/{source_id}")
-def delete_source_ui(source_id: int) -> Dict[str, str]:
-    source = _source(source_id)
+def delete_source_ui(request: Request, source_id: int) -> Dict[str, str]:
+    source = calendars.find(request, source_id, "own")
     delete_source_files(source)
     delete_source(source_id)
     return done(f"{source.name} was deleted", goto="/")
 
 
 @router.post("/sources/{source_id}/sync")
-def sync_source_ui(source_id: int) -> Dict[str, str]:
-    start_sync(_source(source_id))
+def sync_source_ui(request: Request, source_id: int) -> Dict[str, str]:
+    start_sync(calendars.find(request, source_id, "edit"))
     return done()
+
+
+# ---------------------------------------------------------------------------
+# Sharing
+# ---------------------------------------------------------------------------
+
+def _to_share(request: Request, source_id: int) -> Source:
+    if not request.state.user:
+        raise HTTPException(403, "Create an admin account first.")
+    return calendars.find(request, source_id, "own")
+
+
+@router.get("/sources/{source_id}/share")
+def share_form(request: Request, source_id: int) -> Response:
+    source = _to_share(request, source_id)
+    return render(request, "dialogs/share.html", source=source, people=calendars.people(source))
+
+
+@router.post("/sources/{source_id}/share")
+async def share_calendar(request: Request, source_id: int) -> Dict[str, str]:
+    form = await request.form()
+    changes: Dict[int, str] = {}
+    for name, value in form.items():
+        kind, _, person = name.partition("-")
+        if kind == "person" and person.isdecimal() and len(person) < 16 and value in ("view", "edit", "remove"):
+            changes[int(person)] = str(value)
+
+    def save() -> None:
+        calendars.share(_to_share(request, source_id), request.state.user, str(form.get("username") or ""),
+                        form.get("access") == "edit", changes)
+
+    await run_in_threadpool(save)
+    return done("Sharing saved")
+
+
+@router.delete("/sources/{source_id}/share")
+def leave_calendar(request: Request, source_id: int) -> Dict[str, str]:
+    """Take a calendar that someone shared off your own list."""
+    source = calendars.find(request, source_id)
+    if source.access == "own":
+        raise UserError("This calendar is yours. You can delete it instead.")
+    calendars.leave(source, request.state.user)
+    return done(f"{source.name} was removed from your list", goto="/")
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +411,7 @@ def preview_events(
         elif is_url(source_type) and _blank(source_url):
             df = read_remote_source(source_url or "", source_type)
         elif is_upload(source_type) and source_id:
-            saved = _source(source_id)
+            saved = calendars.find(request, source_id, "edit")
             if saved.source_type != source_type or not saved.upload_filename:
                 raise UserError("Choose a file first.")
             df = read_spreadsheet(UPLOADS_DIR / saved.upload_filename, source_type)
@@ -399,6 +436,8 @@ def preview_events(
             error = "No events were found. Check which column holds the date."
     except UserError as exc:
         error = str(exc)
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Preview failed")
         error = "That schedule could not be read. The details are in the server log."

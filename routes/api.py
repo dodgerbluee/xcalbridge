@@ -6,20 +6,19 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from database import (
     create_source,
     delete_source,
     get_setting,
-    get_source,
-    list_sources,
     unique_slug,
     update_source,
     update_source_events,
 )
-from models import SourceCreate, SourceUpdate, _normalize_year, build_calendar_name
+from models import Source, SourceCreate, SourceUpdate, _normalize_year, build_calendar_name
+from services import calendars
 from services.access import require_admin
 from services.errors import UserError
 from services.parser import is_upload, is_url, read_remote_source, read_spreadsheet_from_bytes
@@ -35,17 +34,20 @@ router = APIRouter(prefix="/api")
 # List sources
 # ---------------------------------------------------------------------------
 
+def _shown(source: Source) -> Dict[str, Any]:
+    answer = source.model_dump(exclude={"owner_id"})
+    if source.access == "view":
+        # The link may carry a private key, and an error may quote it. Seeing the events needs neither.
+        answer.update(source_url=None, upload_filename=None, column_mapping={})
+        if source.error_message:
+            answer["error_message"] = "The last sync failed."
+    return {**answer, "feed_url": source.feed_url, "source_type_display": source.source_type_display}
+
+
 @router.get("/sources")
-def api_list_sources() -> List[Dict[str, Any]]:
-    sources = list_sources()
-    return [
-        {
-            **s.model_dump(),
-            "feed_url": s.feed_url,
-            "source_type_display": s.source_type_display,
-        }
-        for s in sources
-    ]
+def api_list_sources(request: Request) -> List[Dict[str, Any]]:
+    """Your own calendars and those shared with you."""
+    return [_shown(source) for source in calendars.visible(request)]
 
 
 # ---------------------------------------------------------------------------
@@ -54,6 +56,7 @@ def api_list_sources() -> List[Dict[str, Any]]:
 
 @router.post("/sources")
 def api_create_source(
+    request: Request,
     name: Optional[str] = Form(None),
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
@@ -68,7 +71,7 @@ def api_create_source(
     composed = build_calendar_name(kid_name, sport, season, year)
     name = composed if composed != "Calendar" else (name or "Calendar")
     source_url = check_source(source_type, source_url)
-    slug = unique_slug(slugify(name))
+    slug = unique_slug(slugify(name), calendars.known_slugs(request))
 
     # Handle file upload
     upload_filename: Optional[str] = None
@@ -95,16 +98,12 @@ def api_create_source(
         default_duration_minutes=default_duration_minutes or int(get_setting("default_event_duration_minutes") or 90),
     )
 
-    source = create_source(data, slug, upload_filename)
+    source = create_source(data, slug, upload_filename, owner_id=calendars.owner_id(request))
 
     # Trigger initial sync in background
     start_sync(source)
 
-    return {
-        **source.model_dump(),
-        "feed_url": source.feed_url,
-        "source_type_display": source.source_type_display,
-    }
+    return _shown(calendars.find(request, source.id))
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +112,7 @@ def api_create_source(
 
 @router.put("/sources/{source_id}")
 def api_update_source(
+    request: Request,
     source_id: int,
     name: Optional[str] = Form(None),
     source_type: Optional[str] = Form(None),
@@ -125,9 +125,7 @@ def api_update_source(
     default_duration_minutes: Optional[int] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
-    existing = get_source(source_id)
-    if not existing:
-        raise HTTPException(404, "Source not found")
+    existing = calendars.find(request, source_id, "edit")
 
     # Handle file upload if provided
     upload_filename: Optional[str] = None
@@ -173,11 +171,7 @@ def api_update_source(
     if not source:
         raise HTTPException(500, "Failed to update source")
 
-    return {
-        **source.model_dump(),
-        "feed_url": source.feed_url,
-        "source_type_display": source.source_type_display,
-    }
+    return _shown(calendars.find(request, source.id))
 
 
 # ---------------------------------------------------------------------------
@@ -185,10 +179,8 @@ def api_update_source(
 # ---------------------------------------------------------------------------
 
 @router.delete("/sources/{source_id}")
-def api_delete_source(source_id: int) -> Dict[str, str]:
-    source = get_source(source_id)
-    if not source:
-        raise HTTPException(404, "Source not found")
+def api_delete_source(request: Request, source_id: int) -> Dict[str, str]:
+    source = calendars.find(request, source_id, "own")
 
     delete_source_files(source)
     delete_source(source_id)
@@ -200,10 +192,8 @@ def api_delete_source(source_id: int) -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 @router.post("/sources/{source_id}/sync")
-def api_sync_source(source_id: int) -> Dict[str, str]:
-    source = get_source(source_id)
-    if not source:
-        raise HTTPException(404, "Source not found")
+def api_sync_source(request: Request, source_id: int) -> Dict[str, str]:
+    source = calendars.find(request, source_id, "edit")
 
     start_sync(source)
     return {"status": "sync_started"}

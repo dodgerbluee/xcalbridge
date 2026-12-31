@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Connect your account{% endblock %}
+{% block content %}
+<form class="card" action="/sign-in/sso/connect" method="post" data-save novalidate>
+    <h1>Connect your account</h1>
+    <p><strong>{{ username }}</strong> already has an account here. Enter its password once to use single sign-on from now on.</p>
+    <input type="text" name="ignored" value="{{ username }}" autocomplete="username" hidden>
+    {{ ui.field("password", "Password", type="password", autocomplete="current-password", required=True, extra="autofocus") }}
+    <p class="form-error" role="alert" hidden></p>
+    <button type="submit" data-busy="Connecting…">Connect</button>
+    <button type="button" class="ghost" data-post="/sign-in/sso/connect/cancel">Cancel</button>
+    <p class="muted">Not your account? Cancel, and ask an admin for another username.</p>
+</form>
+{% endblock %}

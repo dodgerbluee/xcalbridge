@@ -22,14 +22,13 @@
     {% for source in sources %}
     <li class="row">
         <div class="row-text">
-            <h2><a href="/sources/{{ source.id }}/events">{{ source.name }}</a> {{ ui.status(source) }}</h2>
+            <h2><a href="/sources/{{ source.id }}/events">{{ source.name }}</a> {{ ui.status(source) }} {{ ui.shared(source) }}</h2>
             <p>{{ source_types.get(source.source_type, source.source_type) }} · {{ counts[source.id] }} event{{ "" if counts[source.id] == 1 else "s" }} · Last synced {{ source.last_sync|when }}</p>
-            {% if source.status == "error" %}<p class="error-text">{{ source.error_message or "The last sync failed." }}</p>{% endif %}
+            {{ ui.problem(source) }}
             {{ ui.feed_address(source) }}
         </div>
         <div class="row-control">
-            {{ ui.sync_button(source) }}
-            <button type="button" class="ghost" id="edit-{{ source.id }}" data-dialog="/sources/{{ source.id }}/form" aria-label="Edit {{ source.name }}">{{ icon("pencil") }}Edit</button>
+            {{ ui.actions(source, user) }}
         </div>
     </li>
     {% endfor %}

@@ -70,7 +70,16 @@ docker logs xcalbridge 2>&1 | grep "setup code"
 
 Each start prints a new code until there is an admin. The admin adds more people under **Admin > Users**, or sends them an invite link that works once, for 7 days. Making someone an admin and setting someone's password ask for the admin's own password.
 
-**Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows a feed address can read that calendar.
+### Private calendars and sharing
+
+Each calendar belongs to the account that added it. Nobody else sees it here, not even an admin. To share one, press **Share** and enter the username of someone who has an account:
+
+- **Can view**: they see the events and the feed address.
+- **Can edit**: they can also change and sync it. Only the owner can share or delete it.
+
+An account that still has calendars is never deleted with them. The admin chooses who gets them.
+
+**Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows or guesses a feed address can read that calendar. The address is made from the name, sport, season and year, so it is not a secret.
 
 ### If nobody can sign in
 
@@ -99,12 +108,13 @@ It takes addresses and ranges such as `172.18.0.0/16`, separated by commas. It i
 An admin can add an OpenID Connect provider, such as Authentik, under **Admin > Sign-in**. Copy the callback address from there to your provider. In Authentik, also choose a signing key.
 
 - Passwords keep working beside it.
-- People connect it to their account themselves, under **Settings > Account**. A matching username or email address never connects two accounts.
+- When someone's username at the provider already has an account here, the app asks for that account's password once and connects the two. It never adds a second account beside it. People can also connect it under **Settings > Account**.
+- Someone who got a second account from an earlier version: delete that one under **Admin > Users**, then sign in with the provider again and enter the password of the first.
 - The provider's address must start with `https://`. If its certificate comes from your own authority, mount that certificate and set `SSL_CERT_FILE` to a file that holds it.
 
 ### Move to another server
 
-**Settings > Your data** exports every calendar with its events to one file, and imports such a file. Feed addresses stay the same. Uploaded schedule files are not in it.
+**Settings > Your data** exports your own calendars with their events to one file, and imports such a file. Whoever imports it owns the calendars, and has to share them again. Feed addresses stay the same. Uploaded schedule files are not in it.
 
 ### Links to your own network
 
@@ -114,11 +124,15 @@ A new install only opens schedule links on the internet. To use a file on anothe
 
 Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/`, `venue_cache.json` and, with single sign-on, `secret.key`, which encrypts the client secret. Stop the container before you copy it, or the copy may miss recent changes.
 
-To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v2`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v3`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+
+### Upgrading from a version where everyone saw every calendar
+
+All calendars go to the admin who was added first and is not disabled. Others see them once that admin shares them. Feed addresses keep working.
 
 ### Upgrading from a version without accounts
 
-- Nothing is locked. The app stays open until you choose **Create admin account**. Feed addresses keep working before and after.
+- Nothing is locked. The app stays open until you choose **Create admin account**. The calendars then belong to that admin. Feed addresses keep working before and after.
 - To create the admin, enter the setup code from the log: `docker logs xcalbridge 2>&1 | grep "setup code"`. Someone who can only open the page cannot take over the app and lock you out.
 - If you ever cannot sign in, `docker exec xcalbridge python manage.py list-users` shows the accounts, and `docker exec -it xcalbridge python manage.py reset-password USERNAME` sets a new password.
 - Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
@@ -131,7 +145,7 @@ To upgrade, pull the new image and start it with the same volume. An upgrade tha
 | Method   | Address                  | What it does       |
 |----------|--------------------------|--------------------|
 | `GET`    | `/feeds/{name}.ics`      | Calendar feed, open to everyone |
-| `GET`    | `/api/sources`           | List calendars     |
+| `GET`    | `/api/sources`           | List your calendars and those shared with you |
 | `POST`   | `/api/sources`           | Add a calendar     |
 | `PUT`    | `/api/sources/{id}`      | Change a calendar  |
 | `DELETE` | `/api/sources/{id}`      | Delete a calendar  |

@@ -2,14 +2,14 @@
 {% import "macros.html" as ui %}
 {% block tab %}
 <section class="rows">
-    {% call ui.row("Export calendars", "One JSON file with every calendar and its events.") %}
+    {% call ui.row("Export calendars", "One JSON file with your own calendars and their events. Calendars shared with you are not in it.") %}
     <a role="button" class="ghost" href="/settings/export" download>{{ icon("download") }}Export</a>
     {% endcall %}
     {% call ui.row("Import calendars", "Adds the calendars from an exported file.") %}
     <button type="button" class="ghost" id="import" data-dialog="/settings/import">{{ icon("upload") }}Import</button>
     {% endcall %}
     {% if user %}
-    {% call ui.row("Delete account", "You can no longer sign in. The calendars and their feeds stay." if user.has_password else "Your account has no password to confirm this with. Ask an admin to set one, or to delete the account for you.") %}
+    {% call ui.row("Delete account", "You can no longer sign in. Delete your calendars first, or ask an admin to give them to someone else." if user.has_password else "Your account has no password to confirm this with. Ask an admin to set one, or to delete the account for you.") %}
     {% if user.has_password %}<button type="button" class="ghost danger-text" id="delete-account" data-dialog="/settings/account/delete">Delete account</button>{% endif %}
     {% endcall %}
     {% endif %}

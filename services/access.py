@@ -27,7 +27,8 @@ DEVICE_COOKIE = "xcalbridge_device"
 
 # Calendar apps fetch feeds without signing in. That must never change.
 _PUBLIC_PREFIXES = ("/feeds/", "/static/")
-_PUBLIC_PATHS = {"/healthz", "/favicon.ico", "/sign-in", "/setup", "/sign-in/sso", sso.CALLBACK}
+_PUBLIC_PATHS = {"/healthz", "/favicon.ico", "/sign-in", "/setup", "/sign-in/sso", sso.CALLBACK, sso.CONNECT,
+                 sso.CONNECT + "/cancel"}
 _INVITES = "/invite/"
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
