@@ -90,6 +90,11 @@ class DateTimeParseTests(unittest.TestCase):
         self.assertEqual(_parse_time("11:00 CST"), "11:00")
         self.assertEqual(_parse_time("18:00 CDT"), "18:00")
 
+    def test_morning_and_afternoon(self):
+        for text, expected in {"6:30 PM": "18:30", "6:30PM": "18:30", "6:30 pm": "18:30", "6:30 PM EDT": "18:30", "6 PM": "18:00",
+                               "6:30 AM": "06:30", "12:15 AM": "00:15", "12:15 PM": "12:15", "11:00 CST": "11:00"}.items():
+            self.assertEqual(_parse_time(text), expected, text)
+
 
 class EnrichPipelineTests(unittest.TestCase):
     def test_enriches_cedar_fields_row(self):
