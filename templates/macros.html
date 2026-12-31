@@ -36,6 +36,13 @@
 </div>
 {% endmacro %}
 
+{# The picture, or the first letter of the name #}
+{% macro avatar(person, size="") %}
+<span class="avatar {{ size }}" aria-hidden="true">
+    {%- if person.avatar %}<img src="/avatar/{{ person.id }}?v={{ person.avatar }}" alt="">{% else %}{{ person.initial }}{% endif -%}
+</span>
+{% endmacro %}
+
 {# A row in Settings or Admin: words on the left, one control on the right #}
 {% macro row(title, detail="", badge="", good=False, bad=False) %}
 <div class="row">

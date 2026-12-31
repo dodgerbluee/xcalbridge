@@ -57,21 +57,53 @@ volumes:
   xcalbridge-data:
 ```
 
-`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder.
+`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
 
 ## First run
 
-Open <http://localhost:8080> and create the admin account. Do this before you let others reach the app, because the first person to open it can claim it. The admin adds more people under **Admin > Users**.
+Open <http://localhost:8080> and create the admin account. This needs the **setup code** from the app's log, so nobody else can claim the app first:
+
+```bash
+docker logs xcalbridge 2>&1 | grep "setup code"
+```
+
+Each start prints a new code until there is an admin. The admin adds more people under **Admin > Users**, or sends them an invite link that works once, for 7 days.
 
 **Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows a feed address can read that calendar.
 
-If you use a reverse proxy, let it set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
-
-If an admin forgets their password:
+### If nobody can sign in
 
 ```bash
+docker exec xcalbridge python manage.py list-users
 docker exec -it xcalbridge python manage.py reset-password USERNAME
 ```
+
+The first command shows who has an account and who is an admin. The second sets a new password and lets that person in again, even if the account was disabled.
+
+### Reverse proxy
+
+Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
+
+The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
+
+```yaml
+    environment:
+      - TRUSTED_PROXIES=172.18.0.2
+```
+
+It takes addresses and ranges such as `172.18.0.0/16`, separated by commas. It is empty by default, because anyone can send that header. List only proxies, and only if people cannot reach the app around them. The app logs a warning when a proxy it does not know passes requests on.
+
+### Single sign-on
+
+An admin can add an OpenID Connect provider, such as Authentik, under **Admin > Sign-in**. Copy the callback address from there to your provider. In Authentik, also choose a signing key.
+
+- Passwords keep working beside it.
+- People connect it to their account themselves, under **Settings > Account**. A matching username or email address never connects two accounts.
+- The provider's address must start with `https://`. If its certificate comes from your own authority, mount that certificate and set `SSL_CERT_FILE` to a file that holds it.
+
+### Move to another server
+
+**Settings > Your data** exports every calendar with its events to one file, and imports such a file. Feed addresses stay the same. Uploaded schedule files are not in it.
 
 ### Links to your own network
 
@@ -79,15 +111,18 @@ A new install only opens schedule links on the internet. To use a file on anothe
 
 ## Back up and upgrade
 
-Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/` and `venue_cache.json`. Stop the container before you copy it, or the copy may miss recent changes.
+Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/`, `venue_cache.json` and, with single sign-on, `secret.key`, which encrypts the client secret. Stop the container before you copy it, or the copy may miss recent changes.
 
-To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v1`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v2`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
 
 ### Upgrading from a version without accounts
 
 - Nothing is locked. The app stays open until you choose **Create admin account**. Feed addresses keep working before and after.
+- To create the admin, enter the setup code from the log: `docker logs xcalbridge 2>&1 | grep "setup code"`. Someone who can only open the page cannot take over the app and lock you out.
+- If you ever cannot sign in, `docker exec xcalbridge python manage.py list-users` shows the accounts, and `docker exec -it xcalbridge python manage.py reset-password USERNAME` sets a new password.
 - Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
-- The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. If the storage does not allow that, the app keeps running as root and says so in its log.
+- The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. `/data`, `/data/feeds` and `/data/uploads` may be links to other mounted folders. No other link is followed. If the storage does not allow a new owner, the app keeps running as root and says so in its log.
+- Schedule links no longer go through a proxy set with `HTTPS_PROXY` or `HTTP_PROXY`, because the app checks each address itself before it connects.
 
 ## API
 

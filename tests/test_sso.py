@@ -1,0 +1,387 @@
+"""Single sign-on, against a small provider that can be told to answer wrongly."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer
+from unittest import mock
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi.testclient import TestClient
+
+# First, because it points the app at a temporary folder
+from tests.base import PASSWORD, AppTest
+
+import main
+from config import DATA_DIR
+from database import connect, init_db
+from services import accounts, logs, sso, vault
+
+APP = "http://testserver"
+SECRET = "a/secret:with+signs"
+GOOD, OTHER = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
+
+
+class _Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def answer(self, body, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self):
+        idp = self.server
+        if self.path == "/app/.well-known/openid-configuration":
+            self.answer({"issuer": idp.issuer, "authorization_endpoint": idp.base + "/authorize",
+                         "token_endpoint": idp.base + "/token", "jwks_uri": idp.base + "/keys", **idp.about})
+        elif self.path == "/keys":
+            key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(GOOD.public_key()))
+            self.answer({"keys": [{**key, "kid": "one", "use": "sig", "alg": "RS256"}] if idp.has_key else []})
+        else:
+            self.answer({}, 404)
+
+    def do_POST(self):
+        idp = self.server
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+        who = base64.b64decode(self.headers.get("Authorization", "Basic ").split(" ")[1]).decode().partition(":")
+        if (unquote(who[0]), unquote(who[2])) != ("calendars", SECRET):
+            return self.answer({"error": "invalid_client"}, 401)
+        asked = idp.codes.pop(form["code"], None)  # each code works once
+        proof = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+        if not asked or asked["code_challenge"] != proof or asked["redirect_uri"] != form["redirect_uri"]:
+            return self.answer({"error": "invalid_grant"}, 400)
+        now = int(time.time())
+        claims = {"iss": idp.issuer, "aud": "calendars", "sub": idp.subject, "nonce": asked["nonce"], "iat": now,
+                  "exp": now + 300, "preferred_username": idp.username, "name": "Robin Reed", **idp.claims}
+        claims = {name: value for name, value in claims.items() if value is not None}
+        self.answer({"access_token": "x", "token_type": "Bearer", "id_token": idp.sign(claims)})
+
+
+class SsoTests(AppTest):
+    def setUp(self):
+        super().setUp()
+        self.create_admin()
+        idp = self.idp = ThreadingTCPServer(("127.0.0.1", 0), _Provider)
+        idp.base = f"http://localhost:{idp.server_address[1]}"
+        idp.issuer = idp.base + "/app"
+        idp.about, idp.claims, idp.codes = {}, {}, {}
+        idp.has_key, idp.subject, idp.username = True, "person-1", "robin"
+        idp.sign = lambda claims: jwt.encode(claims, GOOD, "RS256", {"kid": "one"})
+        threading.Thread(target=idp.serve_forever, daemon=True).start()
+        self.addCleanup(idp.server_close)
+        self.addCleanup(idp.shutdown)
+
+    # -- helpers ---------------------------------------------------------
+
+    def configure(self, path="/admin/sign-in/sso", **changes):
+        data = {"name": "Example ID", "app_url": APP, "issuer": self.idp.issuer, "client_id": "calendars",
+                "client_secret": SECRET, "enabled": "true", **changes}
+        return self.send("POST", path, data=data)
+
+    def set_up(self, **changes):
+        answer = self.configure(**changes)
+        self.assertEqual(answer.status_code, 200, answer.text)
+
+    def start(self, client, path="/sign-in/sso", **kwargs):
+        answer = self.send("POST", path, client, **kwargs)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        return {k: v[0] for k, v in parse_qs(urlsplit(answer.json()["goto"]).query).items()}
+
+    def back(self, client, asked, **changes):
+        """The provider let the person in, and sends the browser back. Returns where the app sends it next."""
+        code = secrets.token_hex(8)
+        self.idp.codes[code] = asked
+        answer = client.get(sso.CALLBACK, params={"state": asked["state"], "code": code, **changes}, follow_redirects=False)
+        self.assertEqual(answer.status_code, 303, answer.text)
+        return answer.headers["location"]
+
+    def go(self, client=None, **changes):
+        client = client or TestClient(main.app)
+        return self.back(client, self.start(client), **changes)
+
+    def connect_robin(self):
+        asked = self.start(self.client, "/settings/account/sso", data={"current_password": PASSWORD})
+        self.assertEqual(asked["prompt"], "login")
+        self.assertEqual(self.back(self.client, asked), "/settings/account?sso=connected")
+
+    def last_warning(self):
+        return logs.recent("warnings")[0]["message"]
+
+    def is_in(self, client):
+        return client.get("/api/sources").status_code == 200
+
+    # -- signing in --------------------------------------------------------
+
+    def test_is_off_until_configured(self):
+        self.assertNotIn('id="sso"', TestClient(main.app).get("/sign-in").text)
+        self.assertEqual(self.send("POST", "/sign-in/sso", TestClient(main.app)).status_code, 400)
+        self.assertEqual(self.go_without_start(), "/sign-in?sso=failed")
+        self.set_up(enabled="")
+        self.assertEqual(self.send("POST", "/sign-in/sso", TestClient(main.app)).status_code, 400)
+        self.set_up()
+        self.assertIn("Sign in with Example ID", TestClient(main.app).get("/sign-in").text)
+
+    def go_without_start(self):
+        return TestClient(main.app).get(sso.CALLBACK + "?state=a&code=b", follow_redirects=False).headers["location"]
+
+    def test_connect_then_sign_in(self):
+        self.set_up()
+        self.connect_robin()
+        person = TestClient(main.app)
+        asked = self.start(person, "/sign-in/sso?next=/settings/data")
+        self.assertEqual((asked["response_type"], asked["code_challenge_method"]), ("code", "S256"))
+        self.assertEqual(asked["redirect_uri"], APP + sso.CALLBACK)
+        self.assertEqual(self.back(person, asked), "/settings/data")
+        self.assertIn("Robin", person.get("/settings/account").text)
+        self.assertEqual(len(accounts.list_users()), 1)
+
+    def test_a_password_works_beside_it(self):
+        self.set_up()
+        self.connect_robin()
+        self.signed_in("robin")
+        self.idp.shutdown()
+        self.idp.server_close()
+        sso._found.clear()
+        self.assertIn("Use your password", self.send("POST", "/sign-in/sso", TestClient(main.app)).json()["detail"])
+        self.signed_in("robin")
+
+    def test_wrong_answers_are_refused(self):
+        self.set_up(auto_join="true")
+        now = int(time.time())
+        cases = {
+            "issuer": {"iss": "https://other.example.com"}, "no issuer": {"iss": None},
+            "audience": {"aud": "another-app"}, "no audience": {"aud": None},
+            "shared audience": {"aud": ["calendars", "another-app"]}, "made for another": {"azp": "another-app"},
+            "nonce": {"nonce": "guess"}, "no nonce": {"nonce": None},
+            "expired": {"iat": now - 900, "exp": now - 600}, "no expiry": {"exp": None}, "from the future": {"iat": now + 600},
+            "no subject": {"sub": None}, "empty subject": {"sub": " "},
+        }
+        reasons = {"issuer": "Invalid issuer", "audience": "Audience doesn't match", "expired": "has expired",
+                   "nonce": "belongs to another sign-in", "made for another": "made for another app"}
+        for name, claims in cases.items():
+            with self.subTest(name):
+                self.idp.claims = claims
+                person = TestClient(main.app)
+                self.assertEqual(self.go(person), "/sign-in?sso=failed")
+                self.assertFalse(self.is_in(person))
+                self.assertIn(reasons.get(name, "refused"), self.last_warning())
+        self.assertEqual(len(accounts.list_users()), 1)
+        self.idp.claims = {}
+        self.assertEqual(self.go(), "/")
+
+    def test_wrong_signatures_are_refused(self):
+        self.set_up(auto_join="true")
+        public = GOOD.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+
+        def confused(claims):
+            """What a forger can make: signed with the public key, as if it were a shared secret."""
+            parts = [base64.urlsafe_b64encode(json.dumps(part).encode()).rstrip(b"=")
+                     for part in ({"alg": "HS256", "kid": "one"}, claims)]
+            mark = hmac.digest(public, b".".join(parts), "sha256")
+            return b".".join([*parts, base64.urlsafe_b64encode(mark).rstrip(b"=")]).decode()
+
+        signers = {
+            "another key": lambda claims: jwt.encode(claims, OTHER, "RS256", {"kid": "one"}),
+            "unknown key": lambda claims: jwt.encode(claims, OTHER, "RS256", {"kid": "two"}),
+            "unsigned": lambda claims: jwt.encode(claims, None, "none", {"kid": "one"}),
+            "client secret": lambda claims: jwt.encode(claims, SECRET * 2, "HS256", {"kid": "one"}),
+            "public key as a secret": confused,
+            "not a token": lambda claims: "nonsense",
+        }
+        for name, sign in signers.items():
+            with self.subTest(name):
+                self.idp.sign = sign
+                self.assertEqual(self.go(), "/sign-in?sso=failed")
+        self.assertEqual(len(accounts.list_users()), 1)
+
+    def test_an_answer_belongs_to_one_browser_and_one_attempt(self):
+        self.set_up(auto_join="true")
+        self.assertEqual(self.go(state="guess"), "/sign-in?sso=failed")
+        self.assertIn("does not belong to a sign-in", self.last_warning())
+        self.assertEqual(self.go(state=""), "/sign-in?sso=failed")
+        self.assertEqual(self.go(code=""), "/sign-in?sso=failed")
+        self.assertEqual(self.go(error="access_denied"), "/sign-in?sso=failed")
+        started = TestClient(main.app)
+        asked = self.start(started)
+        self.assertEqual(self.back(TestClient(main.app), asked), "/sign-in?sso=failed")
+        self.assertEqual(self.back(started, {**asked, "code_challenge": "guess"}), "/sign-in?sso=failed")
+        # The attempt was used up, though it failed
+        self.assertEqual(self.back(started, asked), "/sign-in?sso=failed")
+        # Changed settings and 10 minutes both end it
+        asked = self.start(started)
+        self.set_up(auto_join="true")
+        self.assertEqual(self.back(started, asked), "/sign-in?sso=failed")
+        asked = self.start(started)
+        with mock.patch("services.sso.time.time", return_value=time.time() + sso.COOKIE_SECONDS + 1):
+            self.assertEqual(self.back(started, asked), "/sign-in?sso=failed")
+        self.assertEqual(len(accounts.list_users()), 1)
+
+    def test_the_reason_is_in_the_log_for_admins(self):
+        self.set_up(auto_join="true")
+        self.idp.claims = {"aud": "another-app"}
+        self.go()
+        self.assertIn("Audience", str(logs.recent("warnings")[0]))
+        self.assertNotIn(SECRET, str(logs.recent()))
+
+    # -- who is who ----------------------------------------------------------
+
+    def test_a_matching_name_never_connects(self):
+        self.set_up()
+        accounts.update_user(1, "Robin Reed", "robin", "robin@example.com", "", True, False)
+        self.idp.claims = {"email": "robin@example.com", "email_verified": True}
+        person = TestClient(main.app)
+        self.assertEqual(self.go(person), "/sign-in?sso=unknown")
+        self.assertFalse(self.is_in(person))
+        self.set_up(auto_join="true")
+        self.assertEqual(self.go(person), "/")
+        robin, added = accounts.list_users()
+        self.assertFalse(robin.connected)
+        self.assertTrue(added.username.startswith("robin-"))
+        self.assertEqual((added.is_admin, added.has_password, added.connected), (False, False, True))
+        self.assertEqual(self.go(), "/")
+        self.assertEqual(len(accounts.list_users()), 2)
+
+    def test_connecting(self):
+        self.set_up()
+        wrong = self.send("POST", "/settings/account/sso", data={"current_password": "wrong"})
+        self.assertEqual(wrong.json()["field"], "current_password")
+        # Signed out, or someone else signed in, before the provider answered
+        asked = self.start(self.client, "/settings/account/sso", data={"current_password": PASSWORD})
+        self.client.cookies.delete("xcalbridge_session")
+        self.assertEqual(self.back(self.client, asked), "/settings/account?sso=failed")
+        self.client = self.signed_in("robin")
+        self.connect_robin()
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+        sam = self.signed_in("sam")
+        asked = self.start(sam, "/settings/account/sso", data={"current_password": PASSWORD})
+        self.assertEqual(self.back(sam, asked), "/settings/account?sso=used")
+        self.assertEqual(self.send("DELETE", "/settings/account/sso").status_code, 200)
+        self.assertEqual(self.go(), "/sign-in?sso=unknown")
+
+    def test_without_a_password(self):
+        self.set_up(auto_join="true")
+        person = TestClient(main.app)
+        self.go(person)
+        account = accounts.list_users()[1]
+        page = person.get("/settings/account").text
+        self.assertIn("only way in", page)
+        self.assertNotIn('id="change-password"', page)
+        self.assertEqual(self.send("DELETE", "/settings/account/sso", person).status_code, 400)
+        self.assertEqual(self.send("DELETE", f"/admin/users/{account.id}/sso").status_code, 400)
+        for password in ("", "anything at all"):
+            answer = self.send("POST", "/sign-in", TestClient(main.app), data={"username": account.username, "password": password})
+            self.assertEqual(answer.status_code, 400)
+        # A provider that breaks must not lock everyone out, so this admin does not count as the last one
+        accounts.update_user(account.id, "", account.username, "", "", True, False)
+        self.assertEqual(self.send("DELETE", "/admin/users/1").status_code, 400)
+        self.go(person)
+        self.assertEqual(self.send("POST", "/settings/account/delete", person, data={"typed_username": "x"}).status_code, 400)
+        answer = self.send("POST", "/settings/account/delete", person, data={"typed_username": account.username})
+        self.assertEqual(answer.status_code, 200, answer.text)
+
+    def test_disabled_and_deleted_people_stay_out(self):
+        self.set_up(auto_join="true")
+        self.go()
+        account = accounts.list_users()[1]
+        accounts.update_user(account.id, "", account.username, "", "", False, True)
+        person = TestClient(main.app)
+        self.assertEqual(self.go(person), "/sign-in?sso=disabled")
+        self.assertFalse(self.is_in(person))
+        self.send("DELETE", f"/admin/users/{account.id}")
+        self.assertEqual(self.go(), "/sign-in?sso=unknown")
+        self.connect_robin()
+        self.assertEqual(self.go(), "/")
+
+    # -- settings --------------------------------------------------------------
+
+    def test_the_secret_is_encrypted_and_never_shown(self):
+        self.set_up()
+        with connect() as conn:
+            stored = conn.execute("SELECT client_secret FROM sso").fetchone()[0]
+        self.assertTrue(stored.startswith("enc:v1:"))
+        self.assertEqual((DATA_DIR / "secret.key").stat().st_mode & 0o777, 0o600)
+        for page in ("/admin/sign-in", "/admin/sign-in/sso"):
+            self.assertNotIn(SECRET, self.client.get(page).text)
+        self.set_up(client_secret="", name="Renamed")
+        self.assertEqual(sso.get_provider().client_secret, SECRET)
+        for change in ({"issuer": "https://evil.example"}, {"client_id": "other"}):
+            answer = self.configure(client_secret="", **change)
+            self.assertEqual(answer.json()["field"], "client_secret")
+            self.assertEqual(self.configure("/admin/sign-in/sso/try", client_secret="", **change).status_code, 400)
+        # Without its key the secret has to be entered again, and passwords still work
+        (DATA_DIR / "secret.key").unlink()
+        self.assertIsNone(vault.unseal(stored, "sso"))
+        self.assertIn("cannot be read", self.client.get("/admin/sign-in").text)
+        self.assertNotIn('id="sso"', TestClient(main.app).get("/sign-in").text)
+        self.signed_in("robin")
+        self.assertEqual(self.configure(client_secret="").json()["field"], "client_secret")
+        self.set_up()
+
+    def test_what_testing_reports(self):
+        def reported(**changes):
+            return self.configure("/admin/sign-in/sso/try", **changes).json()
+
+        self.assertIn("accepted", reported()["toast"])
+        self.assertIsNone(sso.get_provider())
+        self.assertIn("client ID and secret", reported(client_secret="wrong")["detail"])
+        self.assertIn("error 404", reported(issuer=self.idp.base)["detail"])
+        self.assertIn("could not be reached", reported(issuer="https://localhost:1/")["detail"])
+        self.assertIn("https://", reported(issuer="http://auth.example.com/")["detail"])
+        self.assertIn("never opens", reported(issuer="https://169.254.169.254/")["detail"])
+        self.idp.about = {"issuer": self.idp.issuer + "/"}
+        self.assertIn("calls itself", reported()["detail"])
+        self.idp.about = {"token_endpoint": "http://auth.example.com/token"}
+        self.assertIn("token_endpoint", reported()["detail"])
+        self.idp.about, self.idp.has_key = {}, False
+        self.assertIn("signing key", reported()["detail"])
+        self.assertEqual(self.configure().status_code, 400)
+        self.assertIsNone(sso.get_provider())
+        self.idp.has_key = True
+        self.set_up()
+        self.assertEqual(self.send("POST", "/admin/sign-in/sso/test").status_code, 200)
+        self.assertEqual(self.send("DELETE", "/admin/sign-in/sso").status_code, 200)
+        self.assertIsNone(sso.get_provider())
+
+    def test_another_address_of_the_app_is_explained(self):
+        self.set_up(app_url="https://calendars.example.com")
+        self.assertIn("https://calendars.example.com", self.send("POST", "/sign-in/sso", TestClient(main.app)).json()["detail"])
+        self.assertEqual(self.configure(app_url="https://calendars.example.com/path").json()["field"], "app_url")
+
+    def test_only_admins_change_it(self):
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+        sam = self.signed_in("sam")
+        for method, path in (("GET", "/admin/sign-in"), ("GET", "/admin/sign-in/sso"), ("POST", "/admin/sign-in/sso"),
+                             ("POST", "/admin/sign-in/sso/try"), ("DELETE", "/admin/sign-in/sso")):
+            self.assertEqual(self.send(method, path, sam).status_code, 403, path)
+
+
+class UpgradeFromFirstMigrationTests(AppTest):
+    def test_people_and_sessions_stay(self):
+        """From a database that has accounts but none of the tables for this."""
+        self.create_admin()
+        with connect() as conn:
+            for table in ("sso", "identities", "blocked_identities", "invites", "avatars"):
+                conn.execute(f"DROP TABLE {table}")
+            conn.execute("PRAGMA user_version = 1")
+        init_db()
+        self.assertTrue((DATA_DIR / "db.sqlite.before-v2").exists())
+        self.assertEqual(self.client.get("/admin/users").status_code, 200)
+        self.signed_in("robin")
+
+
+if __name__ == "__main__":
+    unittest.main()

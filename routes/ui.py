@@ -30,6 +30,7 @@ from models import (
     build_calendar_name,
 )
 from routes.preferences import with_current
+from services import avatars
 from services.enrich import enrich_events, events_from_json
 from services.errors import UserError
 from services.parser import (
@@ -44,6 +45,7 @@ from services.parser import (
 )
 from services.sources import check_source, read_upload, save_upload
 from services.sync import delete_source_files, publish_events, slugify, start_sync
+from services.transfer import check_event_times
 from services.web import done, render
 
 logger = logging.getLogger(__name__)
@@ -114,10 +116,7 @@ def _edited_events(events_json: Optional[str]) -> List[EventData]:
         return []
     try:
         events = events_from_json(events_json)
-        for event in events:
-            datetime.strptime(event.date, "%Y-%m-%d")
-            for time in filter(None, (event.start_time, event.end_time)):
-                datetime.strptime(time, "%H:%M")
+        check_event_times(events)
     except ValueError:
         raise UserError("One of the events has a date or time that can't be read.") from None
     if not events:
@@ -404,3 +403,13 @@ def preview_events(
         logger.exception("Preview failed")
         error = "That schedule could not be read. The details are in the server log."
     return render(request, "partials/preview.html", events=events, columns=columns, mapping=mapping, error=error)
+
+
+@router.get("/avatar/{user_id}")
+def avatar(request: Request, user_id: int) -> Response:
+    """Your own picture. Admins see everyone's."""
+    me = request.state.user
+    picture = avatars.load(user_id) if me and (me.is_admin or me.id == user_id) else None
+    if not picture:
+        raise HTTPException(404, "There is no picture.")
+    return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

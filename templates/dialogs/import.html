@@ -1,0 +1,4 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Import calendars", "/settings/import", "Import", "compact", "Adds the calendars from an exported file, with the same feed addresses. Calendars that are already here stay as they are.") %}
+{{ ui.field("file", "Exported file", type="file", required=True, hint="Uploaded schedules are not in it. Those calendars keep their events, and you can choose the file again later.", extra='accept=".json,application/json"') }}
+{% endcall %}

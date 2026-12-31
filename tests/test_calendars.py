@@ -5,11 +5,14 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import sqlite3
 import threading
+import time
 import unittest
 import zipfile
 from datetime import datetime, timedelta, timezone
+from datetime import time as clock
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingTCPServer
 from unittest import mock
@@ -21,8 +24,8 @@ from PIL import Image, ImageDraw
 from tests.base import CSV, AppTest
 
 import config
-from database import get_setting, init_db, list_sources, update_settings
-from services import fetch, logs, scheduler, sync, venues
+from database import connect, get_setting, init_db, list_sources, update_settings
+from services import excel, fetch, logs, scheduler, sync, venues
 from services.errors import UserError
 from services.parser import read_spreadsheet_from_bytes
 
@@ -173,6 +176,43 @@ class UploadTests(AppTest):
         pd.DataFrame({"Date": ["03/05/2027"], "Time": ["18:00"]}).to_excel(buffer, index=False)
         self.assertEqual(len(read_spreadsheet_from_bytes(buffer.getvalue(), "excel_upload")), 1)
 
+    def workbook(self, row, times):
+        """A sheet written by hand, because a few bytes of it can stand for millions of cells."""
+        buffer = io.BytesIO()
+        pd.DataFrame().to_excel(buffer)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(buffer) as old, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as new:
+            for name in old.namelist():
+                if name != "xl/worksheets/sheet1.xml":
+                    new.writestr(name, old.read(name))
+            with new.open("xl/worksheets/sheet1.xml", "w") as f:
+                f.write(b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>')
+                for _ in range(times):
+                    f.write(b"<row>" + row + b"</row>")
+                f.write(b"</sheetData></worksheet>")
+        return packed.getvalue()
+
+    def test_a_very_wide_sheet_is_refused_at_once(self):
+        number = b"<c><v>1</v></c>"
+        wide = self.workbook(number * 14_000, 900)
+        self.assertLess(len(wide), 400_000)
+        for data, source_type in ((wide, "excel_upload"), (self.workbook(b"<c/>" * 5_000_000, 4), "excel_upload"),
+                                  (b"a," * 14_000 + b"a\n" + b"1," * 14_000 + b"1\n", "csv_upload")):
+            started = time.monotonic()
+            self.assertIn("500 columns", self.refused(data, source_type))
+            self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(read_spreadsheet_from_bytes(self.workbook(number * 500, 2), "excel_upload").shape, (1, 500))
+        self.assertIn("500 columns", self.refused(self.workbook(number * 501, 2), "excel_upload"))
+        # Empty cells with only a format, far to the right, are no reason to refuse
+        self.assertEqual(read_spreadsheet_from_bytes(
+            self.workbook(number * 3 + b"<c/>" * 14_000, 3), "excel_upload").shape, (2, 3))
+
+    def test_excel_values_are_read_as_pandas_reads_them(self):
+        buffer = io.BytesIO()
+        pd.DataFrame({"Date": [datetime(2027, 3, 5), None, "soon"], "Time": [clock(18, 0), None, 1.5],
+                      "Count": [1, 2, 3], "Home": [True, None, False]}).to_excel(buffer, index=False, startrow=2)
+        pd.testing.assert_frame_equal(excel.read_excel(buffer.getvalue()), pd.read_excel(buffer, engine="openpyxl"))
+
     def test_size_limit(self):
         with mock.patch("services.sources.MAX_UPLOAD_SIZE", 10):
             self.assertEqual(self.add_calendar().status_code, 413)
@@ -230,6 +270,104 @@ class _Site(BaseHTTPRequestHandler):
         pass
 
 
+class SharedFileTests(AppTest):
+    """Renaming a calendar in an earlier version could leave two calendars with one file."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_calendar()
+        self.add_calendar(kid_name="Alex")
+        shared = config.UPLOADS_DIR / "billy_soccer_spring_27.csv"
+        (config.UPLOADS_DIR / "alex_soccer_spring_27.csv").unlink()
+        with connect() as conn:
+            conn.execute("UPDATE sources SET upload_filename = ?", (shared.name,))
+        self.shared = shared
+
+    def files(self):
+        return sorted(path.name for path in config.UPLOADS_DIR.iterdir())
+
+    def check_replacing(self, source_id, other):
+        answer = self.client.put(f"/api/sources/{source_id}", files={"file": ("b.csv", CSV.replace(b"Lions", b"Hawks"))})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        for number in (source_id, other):
+            self.client.post(f"/api/sources/{number}/sync")
+        self.wait()
+        self.assertEqual(self.source(other).upload_filename, self.shared.name)
+        self.assertEqual(self.source(other).status, "synced")
+        self.assertIn("Lions", self.client.get(self.source(other).feed_url).text)
+        self.assertIn("Hawks", self.client.get(self.source(source_id).feed_url).text)
+        self.assertEqual(len(self.files()), 2)
+
+    def test_a_new_file_leaves_the_other_calendar_alone(self):
+        self.check_replacing(2, 1)
+
+    def test_nor_is_it_written_over_the_shared_one(self):
+        # This calendar's own name for its file is the name of the shared one
+        self.check_replacing(1, 2)
+
+    def test_the_file_goes_with_the_last_calendar_that_uses_it(self):
+        self.client.delete("/api/sources/1")
+        self.assertEqual(self.files(), [self.shared.name])
+        self.client.post("/api/sources/2/sync")
+        self.wait()
+        self.assertEqual(self.source(2).status, "synced")
+        self.client.delete("/api/sources/2")
+        self.assertEqual(self.files(), [])
+
+
+class ImportTests(AppTest):
+    def bring(self, data):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        answer = self.send("POST", "/settings/import", files={"file": ("export.json", data)})
+        self.wait()
+        return answer
+
+    def test_an_export_comes_back_with_the_same_feeds(self):
+        self.add_calendar()
+        self.add_calendar(kid_name="Alex", source_type="csv_url", source_url="http://10.0.0.1/a.csv")
+        exported = self.client.get("/settings/export").content
+
+        def events():
+            # The number of the calendar is part of each UID, and it may change
+            return re.sub("UID:.*", "", self.client.get(FEED).text)
+
+        feed = events()
+        self.assertIn("Lions", feed)
+        for source in list_sources():
+            self.client.delete(f"/api/sources/{source.id}")
+        self.assertEqual(self.client.get(FEED).status_code, 404)
+        self.assertIn("2 calendars added", self.bring(exported).json()["toast"])
+        self.assertEqual(events(), feed)
+        self.assertEqual({source.slug for source in list_sources()}, {"billy_soccer_spring_27", "alex_soccer_spring_27"})
+        again = self.client.get("/settings/export").json()["calendars"]
+        for before, after in zip(sorted(json.loads(exported)["calendars"], key=lambda c: c["slug"]),
+                                 sorted(again, key=lambda c: c["slug"]), strict=True):
+            before.pop("last_sync"), after.pop("last_sync")
+            self.assertEqual(before, after)
+        # The file is not in the export, so the schedule must not wipe the events
+        sync.sync_all_sources()
+        self.assertEqual(events(), feed)
+
+    def test_what_is_here_already_is_left_alone(self):
+        self.add_calendar()
+        exported = self.client.get("/settings/export").json()
+        exported["calendars"][0]["name"] = "Changed"
+        self.assertIn("1 already here", self.bring(exported).json()["toast"])
+        self.assertEqual(self.source().name, "Billy Soccer Spring 27")
+
+    def test_a_bad_file_changes_nothing(self):
+        self.add_calendar()
+        good = self.client.get("/settings/export").json()["calendars"][0]
+        good["slug"] = "other"
+        bad = [{"slug": "../evil"}, {"slug": "a\n"}, {"source_type": "exe"}, {"events": [{"event_name": "x", "date": "soon"}]},
+               {"source_type": "csv_url", "source_url": "file:///etc/passwd"}, {"default_duration_minutes": 0}, {"name": ""}]
+        for data in [b"", b"[]", b"{}", b"\xff", b"[" * 100_000, *({"calendars": [good, {**good, **change}]} for change in bad)]:
+            answer = self.bring(data)
+            self.assertEqual(answer.status_code, 400, data)
+        self.assertEqual(len(list_sources()), 1)
+        self.assertEqual([path.name for path in config.FEEDS_DIR.iterdir()], ["billy_soccer_spring_27.ics"])
+
+
 class LinkTests(AppTest):
     def setUp(self):
         super().setUp()
@@ -255,6 +393,21 @@ class LinkTests(AppTest):
         update_settings({"allow_private_links": "1"})
         for url in ("http://169.254.169.254/", self.site + "/away", "http://0.0.0.0/"):
             self.assertIn("never opens", self.refused(url), url)
+
+    def test_other_ways_to_write_those_addresses(self):
+        never = ["100.100.100.200", "fd00:ec2::254", "168.63.129.16", "192.0.0.192", "fd20:ce::254", "fe80::1",
+                 "64:ff9b::a9fe:a9fe", "::169.254.169.254", "::ffff:100.100.100.200", "2002:a9fe:a9fe::1"]
+        private = ["fec0::1", "64:ff9b::a00:1", "::10.0.0.1", "::7f00:1", "2002:a00:1::1", "fd12::1", "::1"]
+        for address in never:
+            for allowed in (True, False):
+                with self.assertRaisesRegex(UserError, "never opens", msg=address):
+                    fetch._check_address(address, allowed)
+        for address in private:
+            fetch._check_address(address, True)
+            with self.assertRaisesRegex(UserError, "private network", msg=address):
+                fetch._check_address(address, False)
+        for address in ("8.8.8.8", "2606:4700::1111", "64:ff9b::808:808", "::ffff:8.8.8.8"):
+            fetch._check_address(address, False)
 
     def test_other_problems(self):
         update_settings({"allow_private_links": "1"})
@@ -288,7 +441,7 @@ class UpgradeTests(AppTest):
         self.assertEqual(get_setting("timezone"), "Europe/Madrid")
         self.assertEqual(self.client.get("/").url.path, "/")
         self.assertIn("Europe/Madrid", self.client.get("/settings/calendars").text)
-        copy = sqlite3.connect(self.data / "db.sqlite.before-v1")
+        copy = sqlite3.connect(self.data / "db.sqlite.before-v2")
         self.assertEqual(copy.execute("SELECT name FROM sources").fetchall(), [("Old League",)])
         self.assertEqual(copy.execute("PRAGMA user_version").fetchone(), (0,))
         copy.close()

@@ -5,6 +5,9 @@
     {% call ui.row("Export calendars", "One JSON file with every calendar and its events.") %}
     <a role="button" class="ghost" href="/settings/export" download>{{ icon("download") }}Export</a>
     {% endcall %}
+    {% call ui.row("Import calendars", "Adds the calendars from an exported file.") %}
+    <button type="button" class="ghost" id="import" data-dialog="/settings/import">{{ icon("upload") }}Import</button>
+    {% endcall %}
     {% if user %}
     {% call ui.row("Delete account", "You can no longer sign in. The calendars and their feeds stay.") %}
     <button type="button" class="ghost danger-text" id="delete-account" data-dialog="/settings/account/delete">Delete account</button>

@@ -1,0 +1,6 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Invite someone", "/admin/invites", "Create link", "compact", "They choose their own username and password. The link works once, for %d days."|format(days)) %}
+{{ ui.field("note", "Who is it for?", hint="Optional. Only admins see it.", extra='maxlength="100"') }}
+<label class="switch"><input type="checkbox" role="switch" name="is_admin" value="true">
+    <span>Instance admin<small>Manages users, integrations and logs.</small></span></label>
+{% endcall %}

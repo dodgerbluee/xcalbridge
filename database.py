@@ -96,6 +96,45 @@ _MIGRATIONS = [
     );
     CREATE INDEX sessions_user ON sessions(user_id);
     """,
+    # An account made by single sign-on has an empty password_hash, which no password matches.
+    """
+    CREATE TABLE sso (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        auto_join INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        app_url TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        client_secret TEXT NOT NULL
+    );
+    CREATE TABLE identities (
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (issuer, subject)
+    );
+    CREATE TABLE blocked_identities (
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        PRIMARY KEY (issuer, subject)
+    );
+    CREATE TABLE invites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_hash TEXT NOT NULL UNIQUE,
+        note TEXT NOT NULL,
+        is_admin INTEGER NOT NULL,
+        created_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TEXT NOT NULL
+    );
+    CREATE TABLE avatars (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        image BLOB NOT NULL,
+        version TEXT NOT NULL
+    );
+    """,
 ]
 
 
