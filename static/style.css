@@ -73,12 +73,15 @@ label.switch, .switch { display: flex; align-items: center; gap: 12px; min-heigh
 .avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .avatar.large { width: 48px; height: 48px; font-size: 1.25rem; }
 .menu-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 4; width: 260px; padding: 8px; background: var(--surface-float); border: 1px solid var(--border-decorative); border-radius: 12px; box-shadow: var(--shadow); }
-.menu-items > a, .menu-items > button { display: flex; justify-content: flex-start; width: 100%; min-height: var(--target); padding: 4px 12px; align-items: center; gap: 12px; font-weight: 500; color: var(--text); background: transparent; border: 0; border-radius: var(--radius); text-decoration: none; }
-.menu-items > :is(a, button):hover { color: var(--text); background: var(--surface-sunken); }
+.menu-items > a, .menu-items > button, .menu-version a { display: flex; justify-content: flex-start; width: 100%; min-height: var(--target); padding: 4px 12px; align-items: center; gap: 12px; font-weight: 500; color: var(--text); background: transparent; border: 0; border-radius: var(--radius); text-decoration: none; }
+.menu-items :is(a, button):is(:hover, :focus-visible) { color: var(--text); background: var(--surface-sunken); }
 .menu-items hr { margin: 8px 0; }
-.menu-items .menu-version { font-size: .875rem; color: var(--text-muted); }
+.menu-version { display: flex; justify-content: space-between; }
+.menu-items .menu-version a { width: auto; min-height: 44px; }
+.menu-items .menu-version a:last-child { gap: 6px; font-size: .8125rem; }
+.menu-items .menu-version a:last-child:not(:hover, :focus-visible) { color: var(--text-muted); }
+.menu-version a:last-child .icon { width: 14px; height: 14px; }
 .menu-who { padding: 8px 12px; }
-.menu-who small { display: block; color: var(--text-muted); }
 .when-light, .when-dark { display: contents; }
 [data-theme="dark"] .when-light, [data-theme="light"] .when-dark { display: none; }
 [data-theme] .menu-items span { gap: 12px; }
