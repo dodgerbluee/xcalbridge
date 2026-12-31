@@ -5,15 +5,19 @@ from __future__ import annotations
 import io
 import os
 import re
+import zipfile
 from datetime import datetime, date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import httpx
 import pandas as pd
 
-from config import UPLOADS_DIR
+from config import MAX_COLUMNS, MAX_ROWS, MAX_UNPACKED_SIZE
 from models import EventData
+from services.errors import UserError
+from services.excel import TOO_LARGE, read_excel
+from services.reader import read_apart
+from services.turns import Turns
 
 
 def is_upload(source_type: str) -> bool:
@@ -109,40 +113,76 @@ def auto_detect_columns(columns: List[str]) -> Dict[str, Optional[str]]:
 # File reading
 # ---------------------------------------------------------------------------
 
-def read_spreadsheet(file_path: Path, source_type: str) -> pd.DataFrame:
+def check_file(data: bytes, source_type: str) -> None:
+    """Refuse a file that is not what it claims to be, or would unpack to something huge.
+
+    The messages are shown to the person who chose the file.
+    """
+    if not data:
+        raise UserError("The file is empty.")
+    if data[:512].lstrip().lower().startswith((b"<!doctype html", b"<html")):
+        raise UserError("That is a web page, not a schedule file. Use the direct download link.")
+    if is_pdf(source_type):
+        if b"%PDF-" not in data[:1024]:
+            raise UserError("That is not a PDF file.")
+    elif is_excel(source_type):
+        if data.startswith(b"\xd0\xcf\x11\xe0"):
+            raise UserError("Old .xls files and password-protected files can't be read. Save it as .xlsx and try again.")
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                unpacked = sum(item.file_size for item in archive.infolist())
+        except zipfile.BadZipFile:
+            raise UserError("That is not an Excel .xlsx file.") from None
+        if unpacked > MAX_UNPACKED_SIZE:
+            raise UserError("That Excel file is too large to open.")
+    elif b"\0" in data[:8192]:
+        raise UserError("That is not a CSV file. Export it as CSV with UTF-8 text.")
+
+
+def _read_csv(data: bytes) -> pd.DataFrame:
+    # latin-1 accepts every byte, so this always finds an encoding
+    for encoding in ("utf-8", "latin-1"):
+        try:
+            if len(pd.read_csv(io.BytesIO(data), encoding=encoding, nrows=0).columns) > MAX_COLUMNS:
+                raise UserError(TOO_LARGE)
+            return pd.read_csv(io.BytesIO(data), encoding=encoding, nrows=MAX_ROWS + 1)
+        except UnicodeDecodeError:
+            continue
+        except pd.errors.EmptyDataError:
+            break
+        except pd.errors.ParserError as exc:
+            raise UserError(f"The CSV file could not be read: {exc}") from exc
+    return pd.DataFrame()
+
+
+# A large sheet or a scanned page takes hundreds of megabytes while it is read
+_turns = Turns(waiting=4)
+
+
+def read_spreadsheet(file_path: Path, source_type: str, wait: bool = False) -> pd.DataFrame:
     """Read an Excel, CSV, or PDF file into a DataFrame."""
+    return read_spreadsheet_from_bytes(file_path.read_bytes(), source_type, wait)
+
+
+def read_spreadsheet_from_bytes(data: bytes, source_type: str, wait: bool = False) -> pd.DataFrame:
+    """Read an Excel, CSV, or PDF file from raw bytes."""
+    check_file(data, source_type)
+    with _turns.take(wait):
+        if is_pdf(source_type) or is_excel(source_type):
+            return read_apart(data, source_type)
+        return _read(data, source_type)  # the row and column limits keep this short
+
+
+def _read(data: bytes, source_type: str) -> pd.DataFrame:
     if is_pdf(source_type):
         from services.pdf import pdf_to_dataframe
-        return pdf_to_dataframe(file_path.read_bytes())
-    if is_excel(source_type):
-        df = pd.read_excel(file_path, engine="openpyxl")
+        df = pdf_to_dataframe(data)
+    elif is_excel(source_type):
+        df = read_excel(data)
     else:
-        # Try common encodings
-        for encoding in ("utf-8", "latin-1", "cp1252"):
-            try:
-                df = pd.read_csv(file_path, encoding=encoding)
-                break
-            except UnicodeDecodeError:
-                continue
-        else:
-            df = pd.read_csv(file_path, encoding="utf-8", errors="replace")
-
-    # Strip whitespace from column names
-    df.columns = [str(c).strip() for c in df.columns]
-    return df
-
-
-def read_spreadsheet_from_bytes(data: bytes, source_type: str, filename: str = "") -> pd.DataFrame:
-    """Read spreadsheet from raw bytes (for preview before saving)."""
-    if is_pdf(source_type) or (filename and filename.lower().endswith(".pdf")):
-        from services.pdf import pdf_to_dataframe
-        return pdf_to_dataframe(data)
-    buf = io.BytesIO(data)
-    if is_excel(source_type):
-        df = pd.read_excel(buf, engine="openpyxl")
-    else:
-        text = data.decode("utf-8", errors="replace")
-        df = pd.read_csv(io.StringIO(text))
+        df = _read_csv(data)
+    if len(df) > MAX_ROWS or len(df.columns) > MAX_COLUMNS:
+        raise UserError(TOO_LARGE)
     df.columns = [str(c).strip() for c in df.columns]
     return df
 
@@ -151,16 +191,10 @@ def read_spreadsheet_from_bytes(data: bytes, source_type: str, filename: str = "
 # Remote download
 # ---------------------------------------------------------------------------
 
-def download_remote_source(url: str, source_type: str, slug: str) -> Path:
-    """Download a remote Excel/CSV/PDF file and store it in uploads dir."""
-    dest = UPLOADS_DIR / f"{slug}{file_ext(source_type)}"
-
-    with httpx.Client(follow_redirects=True, timeout=60.0) as client:
-        resp = client.get(url)
-        resp.raise_for_status()
-
-    dest.write_bytes(resp.content)
-    return dest
+def read_remote_source(url: str, source_type: str, wait: bool = False) -> pd.DataFrame:
+    """Download a remote Excel/CSV/PDF file and read it."""
+    from services.fetch import fetch
+    return read_spreadsheet_from_bytes(fetch(url), source_type, wait)
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +254,7 @@ def _parse_time(value: Any) -> Optional[str]:
         return None
 
     # Strip trailing timezone abbreviations (e.g. "11:00 CST", "6:30 PM EDT")
-    s = re.sub(r"\s+[A-Z]{2,5}$", "", s)
+    s = re.sub(r"\s+(?!(?:AM|PM)$)[A-Z]{2,5}$", "", s)
 
     for fmt in _TIME_FORMATS:
         try:

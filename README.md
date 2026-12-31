@@ -1,123 +1,30 @@
 # xCalBridge
 
-[![CI](https://github.com/dodgerbluee/xcalbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/dodgerbluee/xcalbridge/actions/workflows/ci.yml)
+xCalBridge turns sports schedules (Excel, CSV and PDF) into calendar feeds that Apple Calendar, Google Calendar and other apps can subscribe to.
 
-A lightweight, self-hosted application that converts sports schedules (Excel/CSV) into ICS calendar feeds. Designed for homelab deployment.
+![The list of calendars](docs/screenshot.png)
 
-## What It Does
+## What it does
 
-xCalBridge acts as a universal bridge between sports schedule sources and ICS calendar feeds. Upload or link to spreadsheets from platforms like GotSport, TeamSideline, RankOne, or Mojo, and the app generates subscribable ICS feeds that work with:
+- Reads a schedule from an uploaded file or a link, and finds the date, time and place columns by itself.
+- Shows the events before you save, so you can correct or remove some.
+- Gives each calendar a feed address such as `/feeds/billy_football_spring_27.ics`. The address never changes, even if you rename the calendar.
+- Reads links again on a schedule. Events you edited from an uploaded file stay as you left them.
+- Looks up street addresses with OpenStreetMap, and can ask your own Ollama server which column is which. Both are optional.
+- Uses your own list of known places first. An admin enters it under **Settings > Calendars**.
 
-- Apple Calendar
-- Google Calendar
-- Nextcloud Calendar
-- Radicale
-- vdirsyncer
-- Any CalDAV client
-
-## Quick Start
-
-### Option 1: Pull from GHCR (recommended)
-
-```bash
-docker pull ghcr.io/dodgerbluee/xcalbridge:latest
-docker run -d -p 8080:8080 -v xcalbridge-data:/data ghcr.io/dodgerbluee/xcalbridge:latest
-```
-
-### Option 2: Build locally
-
-```bash
-git clone https://github.com/dodgerbluee/xcalbridge.git
-cd xcalbridge
-docker build -t xcalbridge .
-docker run -d -p 8080:8080 -v xcalbridge-data:/data xcalbridge
-```
-
-- **Web UI:** http://localhost:8080
-- **ICS Feeds:** http://localhost:8080/feeds/{calendar_name}.ics
-
-## Homelab Deployment
-
-Copy the `docker-compose.yml` below (or clone the repo) and run `docker compose up -d`:
-
-```yaml
-services:
-  xcalbridge:
-    image: ghcr.io/dodgerbluee/xcalbridge:latest
-    container_name: xcalbridge
-    ports:
-      - "8080:8080"
-    volumes:
-      - xcalbridge-data:/data
-    environment:
-      - DATA_DIR=/data
-      - SYNC_INTERVAL_HOURS=3    # how often to re-fetch URL sources
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]
-      interval: 60s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-volumes:
-  xcalbridge-data:
-```
-
-### Behind a reverse proxy (Traefik, Caddy, nginx)
-
-If you run a reverse proxy, drop the `ports` section and add your proxy labels. For example with **Traefik**:
-
-```yaml
-services:
-  xcalbridge:
-    image: ghcr.io/dodgerbluee/xcalbridge:latest
-    container_name: xcalbridge
-    volumes:
-      - xcalbridge-data:/data
-    environment:
-      - DATA_DIR=/data
-      - SYNC_INTERVAL_HOURS=3
-    restart: unless-stopped
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.xcalbridge.rule=Host(`cal.yourdomain.com`)"
-      - "traefik.http.routers.xcalbridge.entrypoints=websecure"
-      - "traefik.http.routers.xcalbridge.tls.certresolver=letsencrypt"
-      - "traefik.http.services.xcalbridge.loadbalancer.server.port=8080"
-    networks:
-      - proxy
-
-volumes:
-  xcalbridge-data:
-
-networks:
-  proxy:
-    external: true
-```
-
-Then subscribe to feeds at `https://cal.yourdomain.com/feeds/{calendar_name}.ics` from any calendar app.
-
-## Features
-
-- **Multiple source types:** Excel upload, CSV upload, Excel URL, CSV URL
-- **Auto-detect columns:** Automatically maps common column names (Date, Time, Location, etc.)
-- **Preview before saving:** Parse and preview events before creating a source
-- **Background sync:** Automatically refreshes URL-based sources every 3 hours
-- **Manual sync:** Force-refresh any source from the dashboard
-- **RFC 5545 compliant:** Generated ICS files include UID, DTSTART, DTEND, SUMMARY, LOCATION, DESCRIPTION
-- **Clean feed URLs:** `/feeds/natalie_softball.ics`, `/feeds/gregory_soccer.ics`
-
-## Supported Source Formats
+### Schedules it reads
 
 | Source Type    | Input                          | Example                                    |
 |---------------|-------------------------------|--------------------------------------------|
-| Excel Upload  | `.xlsx` file upload           | Schedule downloaded from GotSport          |
-| CSV Upload    | `.csv` file upload            | Exported schedule from TeamSideline        |
-| Excel URL     | Direct link to `.xlsx` file   | `https://example.com/schedule.xlsx`        |
-| CSV URL       | Direct link to `.csv` file    | `https://example.com/schedule.csv`         |
+| Excel upload  | `.xlsx` file upload           | Schedule downloaded from GotSport          |
+| CSV upload    | `.csv` file upload            | Exported schedule from TeamSideline        |
+| Excel link    | Direct link to `.xlsx` file   | `https://example.com/schedule.xlsx`        |
+| CSV link      | Direct link to `.csv` file    | `https://example.com/schedule.csv`         |
+| PDF upload    | `.pdf` file upload            | i9 Sports schedule, also when scanned      |
+| PDF link      | Direct link to `.pdf` file    | `https://example.com/schedule.pdf`         |
 
-## Column Mapping
+### Columns
 
 The app auto-detects common column names. You can also manually map columns:
 
@@ -130,85 +37,128 @@ The app auto-detects common column names. You can also manually map columns:
 | Location      | Location, Venue, Field, Stadium, Facility |
 | Description   | Description, Notes, Details, Comments     |
 
-## API Endpoints
+## Install
 
-| Method   | Endpoint                      | Description              |
-|----------|-------------------------------|--------------------------|
-| `GET`    | `/feeds/{name}.ics`           | ICS calendar feed        |
-| `GET`    | `/api/sources`                | List all sources         |
-| `POST`   | `/api/sources`                | Create a new source      |
-| `PUT`    | `/api/sources/{id}`           | Update a source          |
-| `DELETE` | `/api/sources/{id}`           | Delete a source          |
-| `POST`   | `/api/sources/{id}/sync`      | Force immediate sync     |
+Paste this into Portainer, or save it as `docker-compose.yml` and run `docker compose up -d`:
 
-## Configuration
+```yaml
+services:
+  xcalbridge:
+    image: ghcr.io/dodgerbluee/xcalbridge:latest
+    container_name: xcalbridge
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - xcalbridge-data:/data
+    environment:
+      - TIMEZONE=America/Chicago
 
-Environment variables:
-
-| Variable             | Default | Description                        |
-|---------------------|---------|------------------------------------|
-| `DATA_DIR`          | `data`  | Base directory for all data        |
-| `SYNC_INTERVAL_HOURS` | `3`   | Hours between automatic syncs      |
-| `HOST`              | `0.0.0.0` | Server bind address             |
-| `PORT`              | `8080`  | Server port                        |
-
-## Data Persistence
-
-All data is stored under the `DATA_DIR`:
-
-```
-data/
-  db.sqlite          # Source configuration database
-  feeds/             # Generated ICS calendar files
-  uploads/           # Uploaded spreadsheet files
+volumes:
+  xcalbridge-data:
 ```
 
-Mount `./data:/data` in Docker to persist across container restarts.
+`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
+
+## First run
+
+Open <http://localhost:8080> and create the admin account. This needs the **setup code** from the app's log, so nobody else can claim the app first:
+
+```bash
+docker logs xcalbridge 2>&1 | grep "setup code"
+```
+
+Each start prints a new code until there is an admin. The admin adds more people under **Admin > Users**, or sends them an invite link that works once, for 7 days. Making someone an admin and setting someone's password ask for the admin's own password.
+
+**Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows a feed address can read that calendar.
+
+### If nobody can sign in
+
+```bash
+docker exec xcalbridge python manage.py list-users
+docker exec -it xcalbridge python manage.py reset-password USERNAME
+```
+
+The first command shows who has an account and who is an admin. The second sets a new password and lets that person in again, even if the account was disabled.
+
+### Reverse proxy
+
+Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
+
+The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account in the last 90 days, with its current password, has its own limit, so a stranger cannot keep its owner out. Such browsers share 30 wrong passwords per account. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
+
+```yaml
+    environment:
+      - TRUSTED_PROXIES=172.18.0.2
+```
+
+It takes addresses and ranges such as `172.18.0.0/16`, separated by commas. It is empty by default, because anyone can send that header. List only proxies, and only if people cannot reach the app around them. The app logs a warning when a proxy it does not know passes requests on.
+
+### Single sign-on
+
+An admin can add an OpenID Connect provider, such as Authentik, under **Admin > Sign-in**. Copy the callback address from there to your provider. In Authentik, also choose a signing key.
+
+- Passwords keep working beside it.
+- People connect it to their account themselves, under **Settings > Account**. A matching username or email address never connects two accounts.
+- The provider's address must start with `https://`. If its certificate comes from your own authority, mount that certificate and set `SSL_CERT_FILE` to a file that holds it.
+
+### Move to another server
+
+**Settings > Your data** exports every calendar with its events to one file, and imports such a file. Feed addresses stay the same. Uploaded schedule files are not in it.
+
+### Links to your own network
+
+A new install only opens schedule links on the internet. To use a file on another device at home, turn on **Settings > Calendars > Links to your own network**.
+
+## Back up and upgrade
+
+Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/`, `venue_cache.json` and, with single sign-on, `secret.key`, which encrypts the client secret. Stop the container before you copy it, or the copy may miss recent changes.
+
+To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v2`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+
+### Upgrading from a version without accounts
+
+- Nothing is locked. The app stays open until you choose **Create admin account**. Feed addresses keep working before and after.
+- To create the admin, enter the setup code from the log: `docker logs xcalbridge 2>&1 | grep "setup code"`. Someone who can only open the page cannot take over the app and lock you out.
+- If you ever cannot sign in, `docker exec xcalbridge python manage.py list-users` shows the accounts, and `docker exec -it xcalbridge python manage.py reset-password USERNAME` sets a new password.
+- Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
+- The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. `/data`, `/data/feeds` and `/data/uploads` may be links to other mounted folders. No other link is followed. If the storage does not allow a new owner, the app keeps running as root and says so in its log.
+- A container with `cap_drop: ALL` cannot change owners. It works with a new folder and with one from an earlier version. If the folder was already handed over, the app does not start and its log says why. Add `user: "10001:10001"` to the service. Do not add it before the first start with a new folder, unless user 10001 may write there.
+- Schedule links no longer go through a proxy set with `HTTPS_PROXY` or `HTTP_PROXY`, because the app checks each address itself before it connects.
+
+## API
+
+| Method   | Address                  | What it does       |
+|----------|--------------------------|--------------------|
+| `GET`    | `/feeds/{name}.ics`      | Calendar feed, open to everyone |
+| `GET`    | `/api/sources`           | List calendars     |
+| `POST`   | `/api/sources`           | Add a calendar     |
+| `PUT`    | `/api/sources/{id}`      | Change a calendar  |
+| `DELETE` | `/api/sources/{id}`      | Delete a calendar  |
+| `POST`   | `/api/sources/{id}/sync` | Sync a calendar    |
+| `GET`    | `/healthz`               | Health and version, open to everyone |
+
+```bash
+curl -u USERNAME:PASSWORD http://localhost:8080/api/sources
+```
 
 ## Development
 
-Run locally without Docker:
+Needs Python 3.12, and Tesseract to read scanned PDFs.
 
 ```bash
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+pip install -r requirements-dev.txt
+uvicorn main:app --port 8080 --reload
+
+ruff check .
+mypy main.py manage.py tests
+python -m unittest discover -s tests
 ```
 
-The app will be available at http://localhost:8080 with auto-reload enabled.
+It is a FastAPI app with server-rendered pages, a small script in `static/app.js` and SQLite. Build an image that shows a release number with `docker build --build-arg VERSION=1.2.3 .`; without it, the menu shows `dev`.
 
-## Architecture
+GitHub Actions tests every pull request. Each merge to `main` publishes the image as `dev`. The "Promote to latest" workflow turns `dev` into a numbered release and `latest`.
 
-```
-main.py              # FastAPI app, lifespan, router mounts
-config.py            # Settings and path constants
-database.py          # SQLite CRUD operations
-models.py            # Pydantic models
-routes/
-  api.py             # REST API endpoints
-  feeds.py           # ICS feed serving
-  ui.py              # HTMX-powered web UI
-services/
-  parser.py          # Excel/CSV parsing + column detection
-  ics_generator.py   # ICS file generation (ics.py)
-  sync.py            # Sync pipeline orchestration
-  scheduler.py       # APScheduler background worker
-templates/           # Jinja2 + HTMX templates
-static/              # CSS
-data/                # SQLite DB, feeds, uploads (mounted volume in Docker)
-```
+## License
 
-## CI/CD
-
-The project uses GitHub Actions to automatically:
-
-- **Test** every pull request, then build the image and start it
-- **Publish** the newest build of `main` as `dev`
-- **Release** by running the "Promote to latest" workflow, which turns `dev` into a numbered version and `latest`
-
-## Tech Stack
-
-- **Backend:** Python, FastAPI, SQLite
-- **Frontend:** HTMX, Jinja2, Pico CSS
-- **Libraries:** pandas, openpyxl, ics.py, APScheduler, httpx
-- **Container:** Docker, single container
-- **CI/CD:** GitHub Actions, GHCR
+[PolyForm Noncommercial 1.0.0](LICENSE). Free to use, change and share for noncommercial purposes. Bundled files keep their own licences, listed in [NOTICE](NOTICE).

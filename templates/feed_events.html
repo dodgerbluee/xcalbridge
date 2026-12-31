@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-
-{% block title %}{{ source.name }} — Events{% endblock %}
-
-{% block content %}
-<p><a href="/">← Calendar Sources</a></p>
-<h2>{{ source.name }}</h2>
-{% include "partials/feed_events.html" %}
-{% endblock %}

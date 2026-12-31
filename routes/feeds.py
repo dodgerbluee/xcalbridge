@@ -14,8 +14,8 @@ router = APIRouter()
 def serve_feed(calendar_name: str) -> FileResponse:
     """Serve a generated ICS calendar feed."""
     feed_path = FEEDS_DIR / f"{calendar_name}.ics"
-    if not feed_path.exists():
-        raise HTTPException(404, f"Feed '{calendar_name}' not found")
+    if "\0" in calendar_name or not feed_path.is_file():
+        raise HTTPException(404, "Feed not found")
 
     return FileResponse(
         path=feed_path,

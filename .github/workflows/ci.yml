@@ -55,4 +55,4 @@ jobs:
       security-events: write
     uses: dodgerbluee/workflows/.github/workflows/image.yml@v2
     with:
-      health-path: /
+      health-path: /healthz

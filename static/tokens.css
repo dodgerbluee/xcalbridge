@@ -1,0 +1,71 @@
+/* Every colour in the app. Components use these names, never raw values. */
+:root, [data-theme="light"] {
+    --surface: #f6f7f9;
+    --surface-raised: #ffffff;
+    --surface-sunken: #eceff3;
+    --text: #1d2530;
+    --text-muted: #566171;
+    --accent: #0a62a6;
+    --accent-hover: #084e85;
+    --on-accent: #ffffff;
+    --good: #17663a;
+    --good-surface: #dcf3e4;
+    --danger: #b3261e;
+    --danger-hover: #8f1d17;
+    --danger-surface: #fce4e2;
+    --on-danger: #ffffff;
+    --control: #ffffff;
+    --border: #808b9a;
+    --border-decorative: #d9dee5;
+    --shadow: 0 12px 40px rgb(20 30 45 / 22%);
+    --backdrop: rgb(15 22 33 / 55%);
+}
+
+[data-theme="dark"] {
+    --surface: #11161d;
+    --surface-raised: #1a212b;
+    --surface-sunken: #252e3a;
+    --text: #e6eaf0;
+    --text-muted: #a3afbe;
+    --accent: #7cbcf2;
+    --accent-hover: #a3d1f7;
+    --on-accent: #0b1a28;
+    --good: #8fdcae;
+    --good-surface: #173526;
+    --danger: #ffa79f;
+    --danger-hover: #ffc4bf;
+    --danger-surface: #43201e;
+    --on-danger: #2d0b08;
+    --control: #11161d;
+    --border: #75818f;
+    --border-decorative: #303a47;
+    --shadow: 0 12px 40px rgb(0 0 0 / 60%);
+    --backdrop: rgb(0 0 0 / 65%);
+}
+
+/* Hand the same colours to Pico */
+:root:root, [data-theme]:root {
+    --pico-background-color: var(--surface);
+    --pico-color: var(--text);
+    --pico-muted-color: var(--text-muted);
+    --pico-muted-border-color: var(--border-decorative);
+    --pico-h1-color: var(--text);
+    --pico-h2-color: var(--text);
+    --pico-h3-color: var(--text);
+    --pico-primary: var(--accent);
+    --pico-primary-hover: var(--accent-hover);
+    --pico-primary-underline: currentcolor;
+    --pico-primary-focus: var(--accent);
+    --pico-form-element-background-color: var(--control);
+    --pico-form-element-active-background-color: var(--control);
+    --pico-form-element-border-color: var(--border);
+    --pico-form-element-active-border-color: var(--accent);
+    --pico-form-element-color: var(--text);
+    --pico-form-element-placeholder-color: var(--text-muted);
+    --pico-form-element-invalid-border-color: var(--danger);
+    --pico-form-element-invalid-active-border-color: var(--danger);
+    --pico-switch-background-color: var(--border);
+    --pico-switch-checked-background-color: var(--accent);
+    --pico-card-background-color: var(--surface-raised);
+    --pico-font-size: 100%;
+}

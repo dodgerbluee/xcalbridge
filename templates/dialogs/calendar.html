@@ -1,0 +1,67 @@
+{% import "macros.html" as ui %}
+{% set removal = {"title": "Delete " ~ source.name ~ "?", "text": "Its events and its feed address go away, and calendar apps that subscribe to it stop getting updates. This cannot be undone.", "action": "Delete calendar", "url": "/sources/%d"|format(source.id)} if source else None %}
+{% call ui.dialog("Edit calendar" if source else "Add calendar", "/sources/%d/update"|format(source.id) if source else "/sources/create", "Save calendar" if source else "Add calendar", "wide", delete=removal) %}
+<div data-calendar data-edited="{{ 'true' if source and source.events_edited else 'false' }}">
+    <input type="hidden" name="events_json">
+    {% if source %}<input type="hidden" name="source_id" value="{{ source.id }}">{% endif %}
+    <div class="fields">
+        {{ ui.field("kid_name", "Player", source.kid_name if source else "", required=True, hint="For example Billy.") }}
+        {{ ui.field("sport", "Sport", source.sport if source else "", required=True, hint="For example Football.") }}
+        <div class="field">
+            <label for="f-season">Season</label>
+            <select id="f-season" name="season" required aria-describedby="h-season">
+                <option value="">Choose a season</option>
+                {% for option in season_options %}<option {% if source and source.season == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+                {% if source and source.season and source.season not in season_options %}<option selected>{{ source.season }}</option>{% endif %}
+            </select>
+            <small id="h-season"></small>
+        </div>
+        {{ ui.field("year", "Year", source.year if source and source.year else current_year, type="number", required=True, extra='min="2000" max="2100" step="1"') }}
+    </div>
+    <p class="muted">Calendar name: <strong data-name>—</strong>{% if source %}. The feed address stays the same.{% endif %}</p>
+
+    <div class="fields">
+        <div class="field">
+            <label for="f-source_type">Schedule</label>
+            <select id="f-source_type" name="source_type" required aria-describedby="h-source_type">
+                <option value="">Choose where it comes from</option>
+                {% for key, label in source_types.items() %}<option value="{{ key }}" {% if source and source.source_type == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <small id="h-source_type"></small>
+        </div>
+        <div data-for="url" hidden>{{ ui.field("source_url", "Link", source.source_url if source else "", type="url", hint="A direct download link, such as https://example.com/schedule.xlsx") }}</div>
+        <div data-for="upload" hidden>{{ ui.field("file", "File", type="file", hint="Leave empty to keep the current file." if source and source.upload_filename else "An .xlsx, .csv or .pdf file of up to 50 MB.", extra='accept=".xlsx,.csv,.pdf"') }}</div>
+        <div class="field">
+            <label for="f-default_duration_minutes">Event length</label>
+            <select id="f-default_duration_minutes" name="default_duration_minutes" aria-describedby="h-default_duration_minutes">
+                {% for minutes, label in duration_options %}<option value="{{ minutes }}" {% if minutes == duration %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <small id="h-default_duration_minutes">Used when the schedule has no end times.</small>
+        </div>
+    </div>
+
+    <details {% if mapping.get("date") %}open{% endif %} data-mapping>
+        <summary>Columns</summary>
+        <p class="muted">Preview finds these for you. Change one if it is wrong, then preview again.</p>
+        <div class="fields">
+            {% for key, label in [("event_name", "Event name"), ("date", "Date"), ("start_time", "Start time"), ("end_time", "End time"), ("location", "Location"), ("description", "Description"), ("home_team", "Home team"), ("away_team", "Away team")] %}
+            <div class="field">
+                <label for="f-col_{{ key }}">{{ label }}</label>
+                <select id="f-col_{{ key }}" name="col_{{ key }}" data-column="{{ key }}">
+                    <option value="">Not used</option>
+                    {% for column in columns %}<option value="{{ column }}" {% if mapping.get(key) == column %}selected{% endif %}>{{ column }}</option>{% endfor %}
+                </select>
+            </div>
+            {% endfor %}
+        </div>
+        <p class="muted">With both teams set, events are named “vs Opponent” at home and “@ Opponent” away.</p>
+    </details>
+
+    <div class="preview-actions">
+        <button type="button" class="ghost" data-preview>Preview events</button>
+        {% if ai_on %}<button type="button" class="ghost" data-ask-ai>Ask AI for columns</button>{% endif %}
+        <span role="status" data-preview-status></span>
+    </div>
+    <div data-preview-results>{% if events %}{% set mapping = {} %}{% set columns = [] %}{% include "partials/preview.html" %}{% endif %}</div>
+</div>
+{% endcall %}

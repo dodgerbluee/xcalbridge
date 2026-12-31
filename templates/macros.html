@@ -1,0 +1,95 @@
+{% from "icons.html" import icon %}
+
+{# Shell shared by every dialog. Call it with the fields as its body. #}
+{% macro dialog(title, action, save, width="", about="", delete=None) %}
+<article class="dialog {{ width }}">
+    <form action="{{ action }}" method="post" novalidate data-save>
+        <header>
+            <div>
+                <h2 id="dialog-title">{{ title }}</h2>
+                {% if about %}<p>{{ about }}</p>{% endif %}
+            </div>
+            <button type="button" class="icon-button" data-close aria-label="Close">{{ icon("x") }}</button>
+        </header>
+        <div class="dialog-body">{{ caller() }}</div>
+        <footer>
+            <p class="form-error" role="alert" hidden></p>
+            <div class="dialog-actions">
+                {% if delete %}
+                <button type="button" class="ghost danger-text push-left" data-confirm="{{ delete.title }}" data-confirm-text="{{ delete.text }}"
+                        data-confirm-action="{{ delete.action }}" data-url="{{ delete.url }}">{{ delete.action }}</button>
+                {% endif %}
+                <button type="button" class="ghost" data-close>Cancel</button>
+                <button type="submit">{{ save }}</button>
+            </div>
+        </footer>
+    </form>
+</article>
+{% endmacro %}
+
+{% macro field(name, label, value="", type="text", hint="", autocomplete="off", required=False, extra="") %}
+<div class="field">
+    <label for="f-{{ name }}">{{ label }}</label>
+    <input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value or '' }}" autocomplete="{{ autocomplete }}"
+           {% if required %}required{% endif %} {{ extra|safe }} aria-describedby="h-{{ name }}">
+    <small id="h-{{ name }}" data-hint="{{ hint }}">{{ hint }}</small>
+</div>
+{% endmacro %}
+
+{# Asks the admin for their own password once a control with data-grants is changed so that it gives access #}
+{% macro confirm_admin(user, always=False) %}
+<div {% if not always %}data-confirm-admin hidden{% endif %}>
+    {% if user.has_password %}
+    {{ field("current_password", "Your current password", type="password", autocomplete="current-password", required=True,
+             hint="Confirms that it is you who gives this access.") }}
+    {% else %}
+    <p class="notice" role="note">Your account has no password to confirm this with. Ask another instance admin to set one, or run the reset-password command on the server.</p>
+    {% endif %}
+</div>
+{% endmacro %}
+
+{# The picture, or the first letter of the name #}
+{% macro avatar(person, size="") %}
+<span class="avatar {{ size }}" aria-hidden="true">
+    {%- if person.avatar %}<img src="/avatar/{{ person.id }}?v={{ person.avatar }}" alt="">{% else %}{{ person.initial }}{% endif -%}
+</span>
+{% endmacro %}
+
+{# A row in Settings or Admin: words on the left, one control on the right #}
+{% macro row(title, detail="", badge="", good=False, bad=False) %}
+<div class="row">
+    <div class="row-text">
+        <h3>{{ title }}{% if badge %} <span class="badge{{ ' good' if good }}{{ ' bad' if bad }}">{{ badge }}</span>{% endif %}</h3>
+        {% if detail %}<p>{{ detail }}</p>{% endif %}
+    </div>
+    <div class="row-control">{{ caller() }}</div>
+</div>
+{% endmacro %}
+
+{% macro tabs(items, current, base) %}
+<nav class="tabs" aria-label="Sections">
+    {% for key, label in items %}<a href="{{ base }}/{{ key }}" {% if key == current %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro status(source) %}
+{%- if source.status == "synced" %}<span class="badge good">Synced</span>
+{%- elif source.status == "error" %}<span class="badge bad">Error</span>
+{%- elif source.status == "syncing" %}<span class="badge" data-syncing>Syncing</span>
+{%- else %}<span class="badge">Not synced</span>{% endif %}
+{%- endmacro %}
+
+{% macro sync_button(source) %}
+<button type="button" class="ghost" id="sync-{{ source.id }}" {% if source.status == "syncing" %}disabled{% endif %}
+    {% if source.events_edited and source.source_type.endswith("_upload") %}
+    data-confirm="Sync {{ source.name }} again?" data-confirm-text="This reads the uploaded file again and replaces the events you edited."
+    data-confirm-action="Replace edits" data-url="/sources/{{ source.id }}/sync" data-method="POST"
+    {% else %}data-post="/sources/{{ source.id }}/sync"{% endif %}>{{ icon("refresh-cw") }}Sync</button>
+{% endmacro %}
+
+{% macro feed_address(source) %}
+<div class="feed-address">
+    <a href="{{ source.feed_url }}" data-feed>{{ source.feed_url }}</a>
+    <button type="button" class="icon-button" data-copy="{{ source.feed_url }}" aria-label="Copy the feed address of {{ source.name }}">{{ icon("copy") }}</button>
+</div>
+{% endmacro %}

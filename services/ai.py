@@ -9,8 +9,12 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from database import get_setting
+from services.errors import UserError
 
 logger = logging.getLogger(__name__)
+
+# Why the last call failed, for the badge in Settings. Empty when it worked.
+last_error = ""
 
 # The fields we want the AI to map
 _TARGET_FIELDS = [
@@ -70,8 +74,8 @@ def _build_user_prompt(columns: List[str], sample_rows: List[Dict[str, Any]]) ->
 
 
 def _get_ollama_config() -> tuple:
-    """Return (url, model) from settings."""
-    url = get_setting("ollama_url") or "http://localhost:11434"
+    """Return (url, model) from settings. The address is empty when it is off."""
+    url = get_setting("ollama_url") or ""
     model = get_setting("ollama_model") or "llama3.2"
     return url.rstrip("/"), model
 
@@ -100,21 +104,35 @@ async def list_ollama_models(url: str) -> List[str]:
 
 async def test_ollama_connection(url: str) -> Dict[str, Any]:
     """Test connectivity to an Ollama instance and discover available models."""
-    clean_url = url.rstrip("/")
+    clean_url = url.strip().rstrip("/")
+    if not clean_url.startswith(("http://", "https://")):
+        return {"ok": False, "error": "Enter an address that starts with http:// or https://."}
+    error = ""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(clean_url)
             resp.raise_for_status()
     except httpx.ConnectError:
-        return {"ok": False, "error": "Connection refused — is Ollama running?"}
+        error = "Nothing answered at that address. Check that Ollama is running."
     except httpx.TimeoutException:
-        return {"ok": False, "error": "Connection timed out"}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+        error = "The address took too long to answer."
+    except httpx.HTTPStatusError as exc:
+        error = f"The address answered with error {exc.response.status_code}."
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        error = str(exc) or "The address could not be opened."
+    if clean_url == _get_ollama_config()[0]:
+        _remember(error)
+    if error:
+        return {"ok": False, "error": error}
 
     # Connection succeeded — discover models
     models = await list_ollama_models(clean_url)
     return {"ok": True, "models": models}
+
+
+def _remember(error: str) -> None:
+    global last_error
+    last_error = error
 
 
 async def suggest_column_mapping(
@@ -126,6 +144,8 @@ async def suggest_column_mapping(
     Returns a dict mapping target field names to spreadsheet column names.
     """
     url, model = _get_ollama_config()
+    if not url:
+        raise UserError("Ollama is off. An admin can add it in Settings, under Integrations.")
     user_prompt = _build_user_prompt(columns, sample_rows)
 
     payload = {
@@ -141,10 +161,18 @@ async def suggest_column_mapping(
 
     logger.info("Asking Ollama (%s, model=%s) for column mapping", url, model)
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(f"{url}/api/generate", json=payload)
-        resp.raise_for_status()
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(f"{url}/api/generate", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPStatusError as exc:
+        _remember(f"Ollama answered with error {exc.response.status_code}. Check that the model is installed.")
+        raise UserError(last_error) from exc
+    except httpx.HTTPError as exc:
+        _remember("Ollama did not answer. Check that it is running.")
+        raise UserError(last_error) from exc
+    _remember("")
 
     raw_response = data.get("response", "")
     logger.debug("Ollama raw response: %s", raw_response)

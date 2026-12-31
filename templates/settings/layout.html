@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+{{ ui.tabs(tabs, tab, "/settings") }}
+{% block tab %}{% endblock %}
+{% endblock %}
