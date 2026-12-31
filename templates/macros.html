@@ -36,9 +36,9 @@
 </div>
 {% endmacro %}
 
-{# Asks the admin for their own password once a control with data-grants gives someone access #}
-{% macro confirm_admin(user) %}
-<div data-confirm-admin hidden>
+{# Asks the admin for their own password once a control with data-grants is changed so that it gives access #}
+{% macro confirm_admin(user, always=False) %}
+<div {% if not always %}data-confirm-admin hidden{% endif %}>
     {% if user.has_password %}
     {{ field("current_password", "Your current password", type="password", autocomplete="current-password", required=True,
              hint="Confirms that it is you who gives this access.") }}

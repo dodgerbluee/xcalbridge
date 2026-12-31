@@ -161,7 +161,15 @@ def _entered(
 
 
 @router.post("/sign-in/sso")
-def save_sso(provider: sso.Provider = Depends(_entered)) -> Dict[str, str]:
+def save_sso(
+    request: Request,
+    provider: sso.Provider = Depends(_entered),
+    client_secret: str = Form(""),
+    current_password: str = Form(""),
+) -> Dict[str, str]:
+    # Whoever controls the provider can sign in as any connected admin
+    if client_secret or sso.gives_access(provider):
+        accounts.confirm_admin(request.state.user, current_password, request.state.session)
     sso.save(provider)
     logger.info("Single sign-on settings changed")
     return done("Single sign-on saved")
