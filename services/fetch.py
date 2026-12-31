@@ -10,7 +10,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import time
-from typing import Any, List
+from typing import Any, List, Union
 from urllib.parse import urlsplit
 
 import httpcore
@@ -32,12 +32,39 @@ def _private_allowed() -> bool:
     return get_setting("allow_private_links") == "1"
 
 
+_Address = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
+
+# Where cloud servers hand out their own credentials. The usual one, 169.254.169.254, is
+# link-local, and those are refused as a group. These are not.
+_METADATA = {ipaddress.ip_address(text) for text in (
+    "100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254", "fd20:ce::254")}
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _meanings(address: _Address) -> List[_Address]:
+    """The address, and every IPv4 address that a network may translate it to."""
+    if isinstance(address, ipaddress.IPv4Address):
+        return [address]
+    if address.ipv4_mapped:
+        return [address.ipv4_mapped]
+    found: List[_Address] = [address]
+    if address in _NAT64 or (address in _IPV4_COMPATIBLE and int(address) > 0xFFFF):
+        found.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+    if address.sixtofour:
+        found.append(address.sixtofour)
+    if address.teredo:
+        found.extend(address.teredo)
+    return found
+
+
 def _check_address(text: str, allow_private: bool) -> None:
-    address = ipaddress.ip_address(text.split("%")[0])
-    address = getattr(address, "ipv4_mapped", None) or address
-    if address.is_link_local or address.is_multicast or address.is_unspecified:
+    addresses = _meanings(ipaddress.ip_address(text.split("%")[0]))
+    if any(address in _METADATA or address.is_link_local or address.is_multicast or address.is_unspecified
+           for address in addresses):
         raise FetchError("That link points to an address this app never opens.")
-    if not address.is_global and not allow_private:
+    if not allow_private and any(not address.is_global or getattr(address, "is_site_local", False)
+                                 for address in addresses):
         raise FetchError(
             "That link points to a private network address. "
             "An admin can allow this in Settings, under Calendars."
@@ -68,7 +95,7 @@ class _CheckedBackend(httpcore.SyncBackend):
         raise error
 
 
-class _Transport(httpx.HTTPTransport):
+class CheckedTransport(httpx.HTTPTransport):
     def __init__(self, allow_private: bool) -> None:
         super().__init__()
         self._pool = httpcore.ConnectionPool(
@@ -97,7 +124,7 @@ def fetch(url: str) -> bytes:
     data = bytearray()
     try:
         with httpx.Client(
-            transport=_Transport(_private_allowed()),
+            transport=CheckedTransport(_private_allowed()),
             follow_redirects=True,
             max_redirects=_MAX_REDIRECTS,
             timeout=20.0,

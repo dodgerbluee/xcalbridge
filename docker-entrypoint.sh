@@ -6,13 +6,38 @@ set -e
 as_app() { setpriv --reuid=app --regid=app --init-groups --inh-caps=-all "$@"; }
 
 if [ "$(id -u)" = 0 ]; then
-    data="${DATA_DIR:-/data}"
-    mkdir -p "$data/feeds" "$data/uploads"
-    if as_app true 2>/dev/null; then
-        find "$data" ! -user app -exec chown -h app:app {} + 2>/dev/null || true
-        if [ -z "$(as_app find "$data" \( ! -writable -o ! -readable \) ! -type l -print 2>&1 | head -n 1)" ]; then
-            exec setpriv --reuid=app --regid=app --init-groups --inh-caps=-all "$@"
+    # The data folder and the two folders in it may be links. No other link is followed.
+    data="$(readlink -m "${DATA_DIR:-/data}")"
+    mkdir -p "$data"
+    set -- "$data" -- "$@"
+    for name in feeds uploads; do
+        folder="$(readlink -m "$data/$name")"
+        case "$folder/" in
+            "$data"/*) mkdir -p "$folder"; continue ;;
+            /proc/* | /sys/* | /dev/* | /run/*) mount=/ ;;
+            *) mount="$(stat -c %m "$folder" 2>/dev/null || echo /)" ;;
+        esac
+        # The app can write in its data folder. A link it made there must not hand it the system's own files.
+        if [ "$mount" = / ]; then
+            echo "$data/$name links to $folder, which is not a mounted folder, so its owner was left as it is." >&2
+        else
+            set -- "$folder" "$@"
         fi
+    done
+    # From here on, "$@" is: the folders, then --, then the command.
+    owner="$(id -u app)"
+    ready=yes
+    as_app true 2>/dev/null || ready=
+    while [ "$1" != -- ]; do
+        if [ "$ready" ]; then
+            find "$1" ! -uid "$owner" -exec chown -h app:app {} + 2>/dev/null || true
+            [ -z "$(as_app find "$1" \( ! -writable -o ! -readable \) ! -type l -print 2>&1 | head -n 1)" ] || ready=
+        fi
+        shift
+    done
+    shift
+    if [ "$ready" ]; then
+        exec setpriv --reuid=app --regid=app --init-groups --inh-caps=-all "$@"
     fi
     # Some network shares and locked-down containers do not allow this. Keep the app working.
     echo "Could not hand $data to the app user, so the app is running as root." >&2

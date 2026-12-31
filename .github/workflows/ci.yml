@@ -52,4 +52,4 @@ jobs:
       packages: write
     uses: dodgerbluee/workflows/.github/workflows/image.yml@v1
     with:
-      health-path: /
+      health-path: /healthz

@@ -175,11 +175,7 @@ def sync_all_sources() -> None:
 
 def delete_source_files(source: Source) -> None:
     """Remove feed and upload files for a deleted source."""
-    feed_path = FEEDS_DIR / f"{source.slug}.ics"
-    if feed_path.exists():
-        feed_path.unlink()
+    from services.sources import delete_upload
 
-    if source.upload_filename:
-        upload_path = UPLOADS_DIR / source.upload_filename
-        if upload_path.exists():
-            upload_path.unlink()
+    (FEEDS_DIR / f"{source.slug}.ics").unlink(missing_ok=True)
+    delete_upload(source)
