@@ -4,8 +4,8 @@
     "description": "Sports schedules as calendar feeds",
     "start_url": "/",
     "display": "standalone",
-    "background_color": "#f6f2ff",
-    "theme_color": "#6a2be0",
+    "background_color": "#ffffff",
+    "theme_color": "#3e63dd",
     "icons": [
         { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
         { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png" }
