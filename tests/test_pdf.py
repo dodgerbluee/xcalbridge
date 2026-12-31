@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from services.venues import match_known_venue
 
 # Realistic Tesseract output from the i9 Sports image PDF (upscaled, PSM 6)
 I9_OCR = """
-©0 Gregory Sanders
+©0 Jordan Example
 '&PORTS 2026 Fall Soccer
 bh SO S04
 | Date Arrive/Practice GameTime Gamelnfo Driving Directions Practice Area Field Opponent Home/Away Jersey Color Snacks
@@ -27,7 +28,7 @@ Photo Day
 10/31/2026 TBD TBD TBD High Pointe Church TBD TBD TBD TBD TBD
 NOTE: In the event that games cannot be played 11/07/2026,11/14/2026 may be used for rescheduling.
 Team: SO S04 Program Location: High Pointe Church
-Weather Hotline: 469-301-6161
+Weather Hotline: 555-010-0100
 """
 
 
@@ -77,10 +78,10 @@ class I9ScheduleParseTests(unittest.TestCase):
         mapping = auto_detect_columns(list(self.df.columns))
         events = dataframe_to_events(self.df, mapping)
         events = enrich_events(
-            events, kid_name="Gregory", sport="Soccer", duration_minutes=60,
+            events, kid_name="Jordan", sport="Soccer", duration_minutes=60,
         )
         names = [e.event_name for e in events]
-        self.assertTrue(any("Gregory Soccer Field 1 @ SO S03" == n for n in names))
+        self.assertTrue(any("Jordan Soccer Field 1 @ SO S03" == n for n in names))
         self.assertTrue(any("Field 2 vs SO S01" in n for n in names))
         self.assertTrue(all("10/10" not in (e.date or "") for e in events))
         first = next(e for e in events if e.date == "2026-09-12")
@@ -98,9 +99,9 @@ class HighPointeVenueTests(unittest.TestCase):
 
 
 class LivePdfTests(unittest.TestCase):
-    """Optional: parse the real i9 PDF when Tesseract and the file are present."""
+    """Optional: parse a real i9 PDF, named in I9_PDF, when Tesseract is installed."""
 
-    PDF = Path("/Users/dodgerbluee/Downloads/i9SportsScheduleForSO S04.pdf")
+    PDF = Path(os.getenv("I9_PDF", "i9-schedule.pdf"))
 
     def test_real_pdf(self):
         if not self.PDF.exists():
