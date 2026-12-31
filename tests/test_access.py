@@ -7,10 +7,12 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+# First, because it points the app at a temporary folder
+from tests.base import PASSWORD, AppTest
+
 import main
 from database import connect
 from services import accounts
-from tests.base import PASSWORD, AppTest
 
 FEED = "/feeds/billy_soccer_spring_27.ics"
 

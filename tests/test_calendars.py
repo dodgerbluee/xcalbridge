@@ -17,12 +17,14 @@ from unittest import mock
 import pandas as pd
 from PIL import Image, ImageDraw
 
+# First, because it points the app at a temporary folder
+from tests.base import CSV, AppTest
+
 import config
 from database import get_setting, init_db, list_sources, update_settings
 from services import fetch, logs, scheduler, sync, venues
 from services.errors import UserError
 from services.parser import read_spreadsheet_from_bytes
-from tests.base import CSV, AppTest
 
 FEED = "/feeds/billy_soccer_spring_27.ics"
 
