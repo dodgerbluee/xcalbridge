@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<form class="card" action="/sign-in" method="post" data-save novalidate>
+    <h1>Sign in</h1>
+    {% set problems = {
+        "failed": "That sign-in did not work. Try again, or use your password.",
+        "unknown": "No account here is connected to that sign-in. If you have an account, sign in with your password and connect it under Settings, Account.",
+        "disabled": "That account is disabled. Ask an admin to turn it on.",
+    } %}
+    {% if sso_result in problems %}<p class="problem" role="alert">{{ problems[sso_result] }}</p>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}">
+    {{ ui.field("username", "Username", autocomplete="username", required=True, extra='autofocus autocapitalize="none" spellcheck="false"') }}
+    {{ ui.field("password", "Password", type="password", autocomplete="current-password", required=True) }}
+    <p class="form-error" role="alert" hidden></p>
+    <button type="submit" data-busy="Signing in…">Sign in</button>
+    {% if provider %}
+    <p class="or">or</p>
+    <button type="button" class="ghost" id="sso" data-post="/sign-in/sso?next={{ next|urlencode }}">Sign in with {{ provider.name }}</button>
+    {% endif %}
+</form>
+{% endblock %}

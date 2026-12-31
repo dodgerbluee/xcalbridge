@@ -10,7 +10,8 @@ build/
 .venv/
 venv/
 env/
-data/db.sqlite
+data/db.sqlite*
+data/venue_cache.json
 data/feeds/*.ics
 data/uploads/*
 !data/feeds/.gitkeep

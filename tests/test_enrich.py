@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from models import EventData, build_calendar_name
 from services.enrich import apply_default_end, extract_field, format_event_title, enrich_events
@@ -11,13 +12,13 @@ from services.venues import match_known_venue
 
 
 class FieldExtractionTests(unittest.TestCase):
-    def test_Maple Grove_pitch_code(self):
+    def test_cedar_fields_pitch_code(self):
         self.assertEqual(
-            extract_field("Maple Grove - Phase 1 - 5A - 20x30"),
+            extract_field("Cedar Fields - Phase 1 - 5A - 20x30"),
             "5A",
         )
         self.assertEqual(
-            extract_field("Maple Grove - Phase 1 - 5C - 20x30"),
+            extract_field("Cedar Fields - Phase 1 - 5C - 20x30"),
             "5C",
         )
 
@@ -35,8 +36,8 @@ class FieldExtractionTests(unittest.TestCase):
 class TitleTests(unittest.TestCase):
     def test_full_title(self):
         self.assertEqual(
-            format_event_title("Ivy", "Soccer", "5A", "vs Mighty T-Rexes"),
-            "Ivy Soccer Field 5A vs Mighty T-Rexes",
+            format_event_title("Taylor", "Soccer", "5A", "vs River Otters"),
+            "Taylor Soccer Field 5A vs River Otters",
         )
 
     def test_already_prefixed_field(self):
@@ -47,7 +48,7 @@ class TitleTests(unittest.TestCase):
 
     def test_partial(self):
         self.assertEqual(format_event_title(None, None, None, "Practice"), "Practice")
-        self.assertEqual(format_event_title("Nat", None, None, "Practice"), "Nat Practice")
+        self.assertEqual(format_event_title("Tay", None, None, "Practice"), "Tay Practice")
 
 
 class DurationTests(unittest.TestCase):
@@ -59,59 +60,57 @@ class DurationTests(unittest.TestCase):
         self.assertEqual(apply_default_end("23:30", 60), "00:30")
 
 
-class VenueAliasTests(unittest.TestCase):
-    def test_phase_one(self):
-        self.assertEqual(
-            match_known_venue("Maple Grove - Phase 1 - 5A - 20x30"),
-            "300 Example Ave, Springfield",
-        )
-        self.assertEqual(
-            match_known_venue("Maple Grove Phase One"),
-            "300 Example Ave, Springfield",
-        )
+PLACES = {"Cedar Fields Phase One": "1 Example Ave, Springfield", "Cedar Fields Phase 2": "2 Example Dr, Springfield",
+          "Cedar Fields": "3 Example Rd, Springfield", "North Park": "4 Example St, Springfield"}
 
-    def test_phase_two(self):
-        self.assertEqual(
-            match_known_venue("Maple Grove - Phase 2 - 7A"),
-            "200 Example Ave, Springfield",
-        )
-        self.assertEqual(
-            match_known_venue("Maple Grove Phase Two Field 3"),
-            "200 Example Ave, Springfield",
-        )
 
-    def test_unknown(self):
-        self.assertIsNone(match_known_venue("Some Random Gym"))
+class KnownPlaceTests(unittest.TestCase):
+    def test_the_same_place_written_differently(self):
+        for address, locations in {
+            "1 Example Ave, Springfield": ["Cedar Fields - Phase 1 - 5A - 20x30", "CEDAR  FIELDS PHASE ONE", "CedarFields Phase1 Field 3"],
+            "2 Example Dr, Springfield": ["Cedar Fields - Phase 2 - 7A", "Cedar Fields Phase Two Field 3", "Cedar Fields Phase II"],
+            "3 Example Rd, Springfield": ["Cedar Fields", "Cedar Fields Phase 12", "Cedar Fields Phase 3"],
+            # As a scan may be read
+            "4 Example St, Springfield": ["North Pork Field 2", "Northt Park"],
+        }.items():
+            for location in locations:
+                self.assertEqual(match_known_venue(location, PLACES), address, location)
+
+    def test_other_places(self):
+        for location in ("Some Random Gym", "South Park", "Park North", "Cedar", "North", "", "Northern Park"):
+            self.assertIsNone(match_known_venue(location, PLACES), location)
 
 
 class DateTimeParseTests(unittest.TestCase):
     def test_weekday_date(self):
-        self.assertEqual(_parse_date("Saturday, February 28, 2026"), "2026-02-28")
-        self.assertEqual(_parse_date("Thursday, March  5, 2026"), "2026-03-05")
+        self.assertEqual(_parse_date("Saturday, April 12, 2031"), "2031-04-12")
+        self.assertEqual(_parse_date("Thursday, May  1, 2031"), "2031-05-01")
 
     def test_time_with_zone(self):
         self.assertEqual(_parse_time("11:00 CST"), "11:00")
         self.assertEqual(_parse_time("18:00 CDT"), "18:00")
 
+    def test_morning_and_afternoon(self):
+        for text, expected in {"6:30 PM": "18:30", "6:30PM": "18:30", "6:30 pm": "18:30", "6:30 PM EDT": "18:30", "6 PM": "18:00",
+                               "6:30 AM": "06:30", "12:15 AM": "00:15", "12:15 PM": "12:15", "11:00 CST": "11:00"}.items():
+            self.assertEqual(_parse_time(text), expected, text)
+
 
 class EnrichPipelineTests(unittest.TestCase):
-    def test_enriches_Maple Grove_row(self):
-        events = enrich_events(
-            [EventData(
-                event_name="vs Mighty T-Rexes",
-                date="2026-03-05",
+    def test_enriches_cedar_fields_row(self):
+        with mock.patch("services.venues.known_places", return_value=PLACES):
+            events = enrich_events([EventData(
+                event_name="vs River Otters",
+                date="2031-05-01",
                 start_time="18:00",
-                location="Maple Grove - Phase 1 - 5C - 20x30",
+                location="Cedar Fields - Phase 1 - 5C - 20x30",
             )],
-            kid_name="Ivy",
-            sport="Soccer",
-            duration_minutes=90,
-        )
+                kid_name="Taylor", sport="Soccer", duration_minutes=90)
         ev = events[0]
-        self.assertEqual(ev.event_name, "Ivy Soccer Field 5C vs Mighty T-Rexes")
-        self.assertEqual(ev.location, "300 Example Ave, Springfield")
+        self.assertEqual(ev.event_name, "Taylor Soccer Field 5C vs River Otters")
+        self.assertEqual(ev.location, "1 Example Ave, Springfield")
         self.assertEqual(ev.end_time, "19:30")
-        self.assertIn("Maple Grove", ev.description or "")
+        self.assertIn("Cedar Fields", ev.description or "")
 
 
 class CalendarNameTests(unittest.TestCase):
@@ -126,7 +125,7 @@ class CalendarNameTests(unittest.TestCase):
         )
 
     def test_skips_blanks(self):
-        self.assertEqual(build_calendar_name("Ivy", "Soccer", None, 2026), "Ivy Soccer 26")
+        self.assertEqual(build_calendar_name("Taylor", "Soccer", None, 2026), "Taylor Soccer 26")
 
 
 if __name__ == "__main__":

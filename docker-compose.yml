@@ -2,21 +2,13 @@ services:
   xcalbridge:
     image: ghcr.io/dodgerbluee/xcalbridge:latest
     container_name: xcalbridge
+    restart: unless-stopped
     ports:
       - "8080:8080"
     volumes:
       - xcalbridge-data:/data
     environment:
-      - DATA_DIR=/data
-      - SYNC_INTERVAL_HOURS=3
       - TIMEZONE=America/Chicago
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]
-      interval: 60s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
 
 volumes:
   xcalbridge-data:

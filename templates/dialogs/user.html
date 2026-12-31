@@ -1,0 +1,21 @@
+{% import "macros.html" as ui %}
+{% set removal = {"title": "Delete " ~ person.name ~ "?", "text": "They can no longer sign in, and this cannot be undone. The calendars stay. To keep the account for later, turn on Disabled instead.", "action": "Delete user", "url": "/admin/users/%d"|format(person.id)} if person else None %}
+{% call ui.dialog("Edit user" if person else "Add user", "/admin/users/%d"|format(person.id) if person else "/admin/users", "Save user" if person else "Add user", "regular", delete=removal) %}
+{{ ui.field("name", "Name", person.name if person else "") }}
+{{ ui.field("username", "Username", person.username if person else "", required=True, extra='autocapitalize="none" spellcheck="false"') }}
+{{ ui.field("email", "Email", person.email if person else "", type="email", hint="Optional.") }}
+{{ ui.field("password", "New password" if person else "Password", type="password", autocomplete="new-password", required=not person, extra="data-grants" if person else "",
+    hint=("At least %d characters. Leave blank to keep the current one." if person else "At least %d characters. Give it to them yourself.")|format(min_password)) }}
+<label class="switch"><input type="checkbox" role="switch" name="is_admin" value="true" data-grants {% if person and person.is_admin %}checked{% endif %}>
+    <span>Instance admin<small>Manages users, integrations and logs.</small></span></label>
+{% if person and person.connected %}
+<div class="switch"><span class="row-text">Single sign-on<small>{{ "Connected." if person.has_password else "Connected. It is their only way in, so set a password before you disconnect it." }}</small></span>
+    {% if person.has_password %}<button type="button" class="ghost danger-text" data-confirm="Disconnect {{ person.name }}?" data-confirm-text="They sign in with their password. They can connect it again from their account."
+            data-confirm-action="Disconnect" data-url="/admin/users/{{ person.id }}/sso">Disconnect</button>{% endif %}</div>
+{% endif %}
+{% if person %}
+<label class="switch"><input type="checkbox" role="switch" name="disabled" value="true" {% if person.disabled %}checked{% endif %}>
+    <span>Disabled<small>Cannot sign in. Their account is kept.</small></span></label>
+{% endif %}
+{{ ui.confirm_admin(user) }}
+{% endcall %}

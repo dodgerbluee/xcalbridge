@@ -4,24 +4,27 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
-from threading import Thread
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
-from config import UPLOADS_DIR
 from database import (
     create_source,
     delete_source,
+    get_setting,
     get_source,
     list_sources,
+    unique_slug,
     update_source,
+    update_source_events,
 )
 from models import SourceCreate, SourceUpdate, _normalize_year, build_calendar_name
-from services.parser import file_ext, is_upload, is_url
-from services.sync import delete_source_files, slugify, sync_source
+from services.access import require_admin
+from services.errors import UserError
+from services.parser import is_upload, is_url, read_remote_source, read_spreadsheet_from_bytes
+from services.sources import check_source, read_upload, save_upload
+from services.sync import delete_source_files, slugify, start_sync
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +53,7 @@ def api_list_sources() -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 @router.post("/sources")
-async def api_create_source(
+def api_create_source(
     name: Optional[str] = Form(None),
     source_type: str = Form(...),
     source_url: Optional[str] = Form(None),
@@ -59,25 +62,20 @@ async def api_create_source(
     sport: Optional[str] = Form(None),
     season: Optional[str] = Form(None),
     year: Optional[int] = Form(None),
-    default_duration_minutes: int = Form(90),
+    default_duration_minutes: Optional[int] = Form(None),
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
     composed = build_calendar_name(kid_name, sport, season, year)
     name = composed if composed != "Calendar" else (name or "Calendar")
-    slug = slugify(name)
+    source_url = check_source(source_type, source_url)
+    slug = unique_slug(slugify(name))
 
     # Handle file upload
     upload_filename: Optional[str] = None
     if is_upload(source_type):
         if not file or not file.filename:
             raise HTTPException(400, "File is required for upload source types")
-        ext = file_ext(source_type)
-        upload_filename = f"{slug}{ext}"
-        dest = UPLOADS_DIR / upload_filename
-        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-        with open(dest, "wb") as f:
-            content = await file.read()
-            f.write(content)
+        upload_filename = save_upload(read_upload(file), source_type, slug)
 
     # Parse column mapping JSON
     try:
@@ -94,15 +92,13 @@ async def api_create_source(
         sport=sport.strip() if sport and sport.strip() else None,
         season=season.strip() if season and season.strip() else None,
         year=_normalize_year(year) or None,
-        default_duration_minutes=default_duration_minutes or 90,
+        default_duration_minutes=default_duration_minutes or int(get_setting("default_event_duration_minutes") or 90),
     )
 
     source = create_source(data, slug, upload_filename)
-    if not source:
-        raise HTTPException(500, "Failed to create source")
 
     # Trigger initial sync in background
-    Thread(target=sync_source, args=(source,), daemon=True).start()
+    start_sync(source)
 
     return {
         **source.model_dump(),
@@ -116,7 +112,7 @@ async def api_create_source(
 # ---------------------------------------------------------------------------
 
 @router.put("/sources/{source_id}")
-async def api_update_source(
+def api_update_source(
     source_id: int,
     name: Optional[str] = Form(None),
     source_type: Optional[str] = Form(None),
@@ -136,14 +132,10 @@ async def api_update_source(
     # Handle file upload if provided
     upload_filename: Optional[str] = None
     effective_type = source_type or existing.source_type
+    if source_type or source_url:
+        source_url = check_source(effective_type, source_url or existing.source_url)
     if file and file.filename:
-        new_slug = slugify(name or existing.name)
-        ext = file_ext(effective_type)
-        upload_filename = f"{new_slug}{ext}"
-        dest = UPLOADS_DIR / upload_filename
-        with open(dest, "wb") as f:
-            content = await file.read()
-            f.write(content)
+        upload_filename = save_upload(read_upload(file), effective_type, existing.slug, existing)
 
     # Parse column mapping
     mapping: Optional[Dict[str, Optional[str]]] = None
@@ -175,6 +167,9 @@ async def api_update_source(
     )
 
     source = update_source(source_id, data, upload_filename)
+    if upload_filename and existing.events_json:
+        # The next sync reads the new file, even if the old events were edited
+        update_source_events(source_id, existing.events_json)
     if not source:
         raise HTTPException(500, "Failed to update source")
 
@@ -210,8 +205,7 @@ def api_sync_source(source_id: int) -> Dict[str, str]:
     if not source:
         raise HTTPException(404, "Source not found")
 
-    # Run sync in background thread
-    Thread(target=sync_source, args=(source,), daemon=True).start()
+    start_sync(source)
     return {"status": "sync_started"}
 
 
@@ -219,10 +213,10 @@ def api_sync_source(source_id: int) -> Dict[str, str]:
 # Test Ollama connection
 # ---------------------------------------------------------------------------
 
-@router.post("/test-ollama")
+@router.post("/test-ollama", dependencies=[Depends(require_admin)])
 async def api_test_ollama(body: Dict[str, Any]) -> Dict[str, Any]:
     from services.ai import test_ollama_connection
-    url = body.get("url", "http://localhost:11434")
+    url = str(body.get("url") or "")
     return await test_ollama_connection(url)
 
 
@@ -238,23 +232,16 @@ async def api_ai_suggest(
 ) -> Dict[str, Any]:
     """Send spreadsheet columns + sample rows to Ollama for mapping suggestion."""
     from services.ai import suggest_column_mapping
-    from services.parser import (
-        download_remote_source,
-        read_spreadsheet,
-        read_spreadsheet_from_bytes,
-    )
 
     try:
         # Parse the spreadsheet to get columns and sample data
         if is_upload(source_type) and file and file.filename:
-            data = await file.read()
-            df = read_spreadsheet_from_bytes(data, source_type, file.filename)
+            data = await run_in_threadpool(read_upload, file)
+            df = await run_in_threadpool(read_spreadsheet_from_bytes, data, source_type)
         elif is_url(source_type) and source_url:
-            file_path = download_remote_source(source_url, source_type, "_ai_preview")
-            df = read_spreadsheet(file_path, source_type)
-            file_path.unlink(missing_ok=True)
+            df = await run_in_threadpool(read_remote_source, source_url, source_type)
         else:
-            return {"error": "No file or URL provided", "mapping": {}}
+            return {"error": "Choose a file or enter a link first.", "mapping": {}}
 
         columns = list(df.columns)
         # Get first 3 rows as sample data
@@ -268,6 +255,8 @@ async def api_ai_suggest(
         mapping = await suggest_column_mapping(columns, sample_rows)
         return {"mapping": mapping, "columns": columns, "error": None}
 
-    except Exception as exc:
-        logger.exception("AI suggest failed")
+    except UserError as exc:
         return {"error": str(exc), "mapping": {}}
+    except Exception:
+        logger.exception("AI suggest failed")
+        return {"error": "Something went wrong. The details are in the server log.", "mapping": {}}

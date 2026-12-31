@@ -1,49 +1,56 @@
-"""UI routes — server-rendered HTML with HTMX."""
+"""UI routes — the calendar list, its dialogs and each calendar's page."""
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime
-from threading import Thread
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Request, UploadFile, File, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, Response
 
 from config import UPLOADS_DIR
 from database import (
     create_source,
     delete_source,
+    get_setting,
     get_source,
     list_sources,
+    unique_slug,
     update_source,
 )
 from models import (
     EVENT_DURATION_OPTIONS,
     SEASON_OPTIONS,
+    EventData,
+    Source,
     SourceCreate,
     SourceUpdate,
     _normalize_year,
     build_calendar_name,
 )
+from routes.preferences import with_current
+from services import avatars
 from services.enrich import enrich_events, events_from_json
+from services.errors import UserError
 from services.parser import (
     auto_detect_columns,
     dataframe_to_events,
-    download_remote_source,
-    file_ext,
+    is_pdf,
     is_upload,
     is_url,
+    read_remote_source,
     read_spreadsheet,
     read_spreadsheet_from_bytes,
 )
-from services.sync import delete_source_files, publish_events, slugify, sync_source
+from services.sources import check_source, read_upload, save_upload
+from services.sync import delete_source_files, publish_events, slugify, start_sync
+from services.transfer import check_events
+from services.web import done, render
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-templates = Jinja2Templates(directory="templates")
+router = APIRouter(include_in_schema=False)
 
 
 def _blank(value: Optional[str]) -> Optional[str]:
@@ -94,83 +101,125 @@ def _mapping_from_form(
     }
 
 
-def _form_context(request: Request, source=None, columns=None, mapping=None, edit: bool = False):
-    saved_events = []
-    if source and source.events_json:
-        try:
-            saved_events = [e.model_dump() for e in events_from_json(source.events_json)]
-        except Exception:
-            saved_events = []
-    return {
-        "request": request,
-        "source": source,
-        "columns": columns or [],
-        "mapping": mapping or (source.column_mapping if source else {}),
-        "edit": edit,
-        "duration_options": EVENT_DURATION_OPTIONS,
-        "season_options": SEASON_OPTIONS,
-        "current_year": datetime.now().year,
-        "saved_events": saved_events,
-    }
+def _saved_events(source: Source) -> List[Dict[str, Any]]:
+    try:
+        events = [e.model_dump() for e in events_from_json(source.events_json or "[]")]
+    except ValueError:
+        logger.warning("Could not read the saved events of '%s'", source.name, exc_info=True)
+        return []
+    return sorted(events, key=lambda e: (e["date"], e["start_time"] or ""))
 
 
-# ---------------------------------------------------------------------------
-# Dashboard
-# ---------------------------------------------------------------------------
-
-@router.get("/", response_class=HTMLResponse)
-def dashboard(request: Request) -> HTMLResponse:
-    sources = list_sources()
-    return templates.TemplateResponse("dashboard.html", {
-        "request": request,
-        "sources": sources,
-    })
-
-
-# ---------------------------------------------------------------------------
-# Add source form
-# ---------------------------------------------------------------------------
-
-@router.get("/sources/new", response_class=HTMLResponse)
-def new_source_form(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse("source_form.html", _form_context(request, edit=False))
+def _edited_events(events_json: Optional[str], duration_minutes: int) -> List[EventData]:
+    """Events the person changed by hand in the preview. Empty when they changed none."""
+    if not events_json or not events_json.strip():
+        return []
+    try:
+        events = events_from_json(events_json)
+        check_events(events, duration_minutes)
+    except ValueError:
+        raise UserError("One of the events has a date or time that can't be read.") from None
+    if not events:
+        raise UserError("Keep at least one event.")
+    return events
 
 
-# ---------------------------------------------------------------------------
-# Edit source form
-# ---------------------------------------------------------------------------
-
-@router.get("/sources/{source_id}/edit", response_class=HTMLResponse)
-def edit_source_form(request: Request, source_id: int) -> HTMLResponse:
+def _source(source_id: int) -> Source:
     source = get_source(source_id)
     if not source:
-        raise HTTPException(404, "Source not found")
+        raise HTTPException(404, "That calendar no longer exists.")
+    return source
 
-    # Try to get columns from existing file
+
+def _columns(source: Source) -> List[str]:
+    """Columns to offer in the edit dialog, always including the ones in use."""
     columns: List[str] = []
-    try:
-        if source.upload_filename:
-            file_path = UPLOADS_DIR / source.upload_filename
-            if file_path.exists():
-                df = read_spreadsheet(file_path, source.source_type)
-                columns = list(df.columns)
-    except Exception:
-        pass
+    # Reading a scanned PDF takes seconds, so those wait for Preview
+    if source.upload_filename and not is_pdf(source.source_type):
+        try:
+            columns = list(read_spreadsheet(UPLOADS_DIR / source.upload_filename, source.source_type).columns)
+        except Exception:
+            logger.info("Could not read the columns of '%s'", source.name, exc_info=True)
+    return list(dict.fromkeys([*columns, *filter(None, source.column_mapping.values())]))
 
-    return templates.TemplateResponse(
-        "source_form.html",
-        _form_context(request, source=source, columns=columns, mapping=source.column_mapping, edit=True),
+
+def _form(request: Request, source: Optional[Source] = None) -> HTMLResponse:
+    duration = source.default_duration_minutes if source else int(get_setting("default_event_duration_minutes") or 90)
+    return render(
+        request, "dialogs/calendar.html",
+        source=source,
+        columns=_columns(source) if source else [],
+        mapping=source.column_mapping if source else {},
+        duration=duration,
+        duration_options=with_current(EVENT_DURATION_OPTIONS, duration, "minutes"),
+        season_options=SEASON_OPTIONS,
+        current_year=datetime.now().year,
+        events=_saved_events(source) if source else [],
+        ai_on=bool(get_setting("ollama_url")),
     )
 
 
+def _home(request: Request, dialog: str = "") -> HTMLResponse:
+    counts = {}
+    sources = list_sources()
+    for source in sources:
+        counts[source.id] = len(_saved_events(source))
+    return render(request, "dashboard.html", sources=sources, counts=counts, dialog=dialog)
+
+
 # ---------------------------------------------------------------------------
-# Create source (form POST)
+# Pages
 # ---------------------------------------------------------------------------
 
-@router.post("/sources/create", response_class=HTMLResponse)
-async def create_source_form(
-    request: Request,
-    source_type: str = Form(...),
+@router.get("/")
+def dashboard(request: Request) -> Response:
+    return _home(request)
+
+
+@router.get("/sources/new")
+def new_source(request: Request) -> Response:
+    return _home(request, dialog="/sources/new/form")
+
+
+@router.get("/sources/new/form")
+def new_source_form(request: Request) -> Response:
+    return _form(request)
+
+
+@router.get("/sources/{source_id}/edit")
+def edit_source(request: Request, source_id: int) -> Response:
+    _source(source_id)
+    return _home(request, dialog=f"/sources/{source_id}/form")
+
+
+@router.get("/sources/{source_id}/form")
+def edit_source_form(request: Request, source_id: int) -> Response:
+    return _form(request, _source(source_id))
+
+
+@router.get("/sources/{source_id}/events")
+def source_events(request: Request, source_id: int) -> Response:
+    source = _source(source_id)
+    return render(request, "calendar.html", source=source, events=_saved_events(source))
+
+
+# ---------------------------------------------------------------------------
+# Changes
+# ---------------------------------------------------------------------------
+
+def _check_required(kid_name: Optional[str], sport: Optional[str], season: Optional[str]) -> None:
+    for value, field, message in (
+        (kid_name, "kid_name", "Enter a name."),
+        (sport, "sport", "Enter a sport."),
+        (season, "season", "Choose a season."),
+    ):
+        if not _blank(value):
+            raise UserError(message, field)
+
+
+@router.post("/sources/create")
+def create_source_form(
+    source_type: str = Form(""),
     source_url: Optional[str] = Form(None),
     kid_name: Optional[str] = Form(None),
     sport: Optional[str] = Form(None),
@@ -187,87 +236,46 @@ async def create_source_form(
     col_home_team: Optional[str] = Form(None),
     col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
-) -> RedirectResponse:
+) -> Dict[str, str]:
+    _check_required(kid_name, sport, season)
+    source_url = check_source(source_type, source_url)
+    edited = _edited_events(events_json, default_duration_minutes or 90)
     name = _composed_calendar_name(kid_name, sport, season, year)
-    slug = slugify(name)
-
+    slug = unique_slug(slugify(name))
     mapping = _mapping_from_form(
         col_event_name, col_date, col_start_time, col_end_time,
         col_location, col_description, col_home_team, col_away_team,
     )
 
-    # Handle file upload
     upload_filename: Optional[str] = None
-    file_bytes: Optional[bytes] = None
     if is_upload(source_type):
         if not file or not file.filename:
-            raise HTTPException(400, "File is required for upload source types")
-        ext = file_ext(source_type)
-        upload_filename = f"{slug}{ext}"
-        dest = UPLOADS_DIR / upload_filename
-        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-        file_bytes = await file.read()
-        with open(dest, "wb") as f:
-            f.write(file_bytes)
+            raise UserError("Choose a file.", "file")
+        upload_filename = save_upload(read_upload(file), source_type, slug)
 
-    # Auto-detect columns if the user didn't map them (skipped preview)
-    if not mapping.get("date"):
-        try:
-            if file_bytes:
-                df = read_spreadsheet_from_bytes(file_bytes, source_type)
-            elif is_url(source_type) and source_url:
-                tmp = download_remote_source(source_url, source_type, slug)
-                df = read_spreadsheet(tmp, source_type)
-            else:
-                df = None
-            if df is not None:
-                mapping = auto_detect_columns(list(df.columns))
-                logger.info("Auto-detected columns for '%s': %s", name, mapping)
-        except Exception:
-            logger.warning("Auto-detect failed for '%s', saving empty mapping", name)
-
-    edited_events = []
-    if events_json and events_json.strip():
-        try:
-            edited_events = events_from_json(events_json)
-        except Exception:
-            logger.warning("Could not parse edited preview events", exc_info=True)
-
-    data = SourceCreate(
+    source = create_source(SourceCreate(
         name=name,
         source_type=source_type,
-        source_url=source_url if source_url else None,
+        source_url=source_url,
         column_mapping=mapping,
         kid_name=_blank(kid_name),
         sport=_blank(sport),
         season=_blank(season),
         year=_resolve_year(year),
         default_duration_minutes=default_duration_minutes or 90,
-        events_json=events_json if edited_events else None,
-    )
-    source = create_source(data, slug, upload_filename)
+    ), slug, upload_filename)
 
-    if source and edited_events:
-        try:
-            publish_events(source, edited_events)
-        except Exception:
-            logger.exception("Failed to publish edited events for '%s'", name)
-            Thread(target=sync_source, args=(source,), daemon=True).start()
-    elif source:
-        Thread(target=sync_source, args=(source,), daemon=True).start()
-
-    return RedirectResponse(url="/", status_code=303)
+    if edited:
+        publish_events(source, edited)
+    else:
+        start_sync(source)
+    return done(f"{name} was added")
 
 
-# ---------------------------------------------------------------------------
-# Update source (form POST)
-# ---------------------------------------------------------------------------
-
-@router.post("/sources/{source_id}/update", response_class=HTMLResponse)
-async def update_source_form(
-    request: Request,
+@router.post("/sources/{source_id}/update")
+def update_source_form(
     source_id: int,
-    source_type: str = Form(...),
+    source_type: str = Form(""),
     source_url: Optional[str] = Form(None),
     kid_name: Optional[str] = Form(None),
     sport: Optional[str] = Form(None),
@@ -284,149 +292,71 @@ async def update_source_form(
     col_home_team: Optional[str] = Form(None),
     col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
-) -> RedirectResponse:
-    existing = get_source(source_id)
-    if not existing:
-        raise HTTPException(404, "Source not found")
-
-    name = _composed_calendar_name(kid_name, sport, season, year)
-
+) -> Dict[str, str]:
+    existing = _source(source_id)
+    _check_required(kid_name, sport, season)
+    source_url = check_source(source_type, source_url)
+    edited = _edited_events(events_json, default_duration_minutes or 90)
     mapping = _mapping_from_form(
         col_event_name, col_date, col_start_time, col_end_time,
         col_location, col_description, col_home_team, col_away_team,
     )
 
     upload_filename: Optional[str] = None
-    if file and file.filename:
-        slug = slugify(name)
-        ext = file_ext(source_type)
-        upload_filename = f"{slug}{ext}"
-        dest = UPLOADS_DIR / upload_filename
-        with open(dest, "wb") as f:
-            content = await file.read()
-            f.write(content)
+    if is_upload(source_type):
+        if file and file.filename:
+            upload_filename = save_upload(read_upload(file), source_type, existing.slug, existing)
+        elif source_type != existing.source_type or not existing.upload_filename:
+            raise UserError("Choose a file.", "file")
 
-    edited_events = []
-    if events_json and events_json.strip():
-        try:
-            edited_events = events_from_json(events_json)
-        except Exception:
-            logger.warning("Could not parse edited preview events", exc_info=True)
-
-    data = SourceUpdate(
-        name=name,
+    source = update_source(source_id, SourceUpdate(
+        name=_composed_calendar_name(kid_name, sport, season, year),
         source_type=source_type,
-        source_url=source_url if source_url else None,
+        source_url=source_url,
         column_mapping=mapping,
         kid_name=_blank(kid_name) or "",
         sport=_blank(sport) or "",
         season=_blank(season) or "",
         year=_resolve_year(year),
         default_duration_minutes=default_duration_minutes or 90,
-        events_json=events_json if edited_events else existing.events_json,
-    )
-    source = update_source(source_id, data, upload_filename)
-
-    if source and edited_events:
-        try:
-            publish_events(source, edited_events)
-        except Exception:
-            logger.exception("Failed to publish edited events for '%s'", name)
-            Thread(target=sync_source, args=(source,), daemon=True).start()
-    elif source:
-        Thread(target=sync_source, args=(source,), daemon=True).start()
-
-    return RedirectResponse(url="/", status_code=303)
-
-
-# ---------------------------------------------------------------------------
-# Delete source (HTMX)
-# ---------------------------------------------------------------------------
-
-@router.delete("/sources/{source_id}", response_class=HTMLResponse)
-def delete_source_ui(request: Request, source_id: int) -> HTMLResponse:
-    source = get_source(source_id)
-    if source:
-        delete_source_files(source)
-        delete_source(source_id)
-    # Return updated sources table partial
-    sources = list_sources()
-    return templates.TemplateResponse("partials/sources_table.html", {
-        "request": request,
-        "sources": sources,
-    })
-
-
-# ---------------------------------------------------------------------------
-# Sync now (HTMX)
-# ---------------------------------------------------------------------------
-
-@router.post("/sources/{source_id}/sync", response_class=HTMLResponse)
-def sync_source_ui(request: Request, source_id: int) -> HTMLResponse:
-    source = get_source(source_id)
+    ), upload_filename)
     if not source:
-        raise HTTPException(404, "Source not found")
+        raise HTTPException(404, "That calendar no longer exists.")
 
-    Thread(target=sync_source, args=(source,), daemon=True).start()
-
-    # Return updated row (will show "syncing" status)
-    from database import update_source_status
-    update_source_status(source_id, "syncing")
-    sources = list_sources()
-    return templates.TemplateResponse("partials/sources_table.html", {
-        "request": request,
-        "sources": sources,
-    })
+    if edited:
+        publish_events(source, edited)
+    else:
+        start_sync(source)
+    return done("Calendar saved")
 
 
-# ---------------------------------------------------------------------------
-# Preview saved calendar events
-# ---------------------------------------------------------------------------
+@router.delete("/sources/{source_id}")
+def delete_source_ui(source_id: int) -> Dict[str, str]:
+    source = _source(source_id)
+    delete_source_files(source)
+    delete_source(source_id)
+    return done(f"{source.name} was deleted", goto="/")
 
-@router.get("/sources/{source_id}/events", response_class=HTMLResponse)
-def source_events(request: Request, source_id: int) -> HTMLResponse:
-    source = get_source(source_id)
-    if not source:
-        raise HTTPException(404, "Source not found")
 
-    events: List[Dict[str, Any]] = []
-    error = None
-    if source.events_json:
-        try:
-            parsed = events_from_json(source.events_json)
-            events = [e.model_dump() for e in parsed]
-            events.sort(key=lambda e: (e.get("date") or "", e.get("start_time") or ""))
-        except Exception:
-            logger.exception("Could not read saved events for source %s", source_id)
-            error = "Could not read saved events for this calendar."
-
-    context = {
-        "request": request,
-        "source": source,
-        "events": events,
-        "error": error,
-        "inline": bool(request.headers.get("HX-Request")),
-    }
-    template = (
-        "partials/feed_events.html"
-        if request.headers.get("HX-Request")
-        else "feed_events.html"
-    )
-    return templates.TemplateResponse(template, context)
+@router.post("/sources/{source_id}/sync")
+def sync_source_ui(source_id: int) -> Dict[str, str]:
+    start_sync(_source(source_id))
+    return done()
 
 
 # ---------------------------------------------------------------------------
-# Preview (HTMX) — parse uploaded file or URL and show events
+# Preview: read the chosen file or link and show its events
 # ---------------------------------------------------------------------------
 
-@router.post("/preview", response_class=HTMLResponse)
-async def preview_events(
+@router.post("/preview")
+def preview_events(
     request: Request,
-    source_type: str = Form(...),
+    source_type: str = Form(""),
     source_url: Optional[str] = Form(None),
     kid_name: Optional[str] = Form(None),
     sport: Optional[str] = Form(None),
-    default_duration_minutes: Optional[int] = Form(None),
+    default_duration_minutes: int = Form(90),
+    source_id: Optional[int] = Form(None),
     col_event_name: Optional[str] = Form(None),
     col_date: Optional[str] = Form(None),
     col_start_time: Optional[str] = Form(None),
@@ -436,61 +366,50 @@ async def preview_events(
     col_home_team: Optional[str] = Form(None),
     col_away_team: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
-) -> HTMLResponse:
+) -> Response:
+    error, events, columns, mapping = None, [], [], {}
     try:
-        columns: List[str] = []
-        events: List[Dict[str, Any]] = []
-        mapping: Dict[str, Optional[str]] = {}
-
         if is_upload(source_type) and file and file.filename:
-            data = await file.read()
-            df = read_spreadsheet_from_bytes(data, source_type, file.filename)
-        elif is_url(source_type) and source_url:
-            file_path = download_remote_source(source_url, source_type, "_preview")
-            df = read_spreadsheet(file_path, source_type)
-            # Clean up preview file
-            file_path.unlink(missing_ok=True)
+            df = read_spreadsheet_from_bytes(read_upload(file), source_type)
+        elif is_url(source_type) and _blank(source_url):
+            df = read_remote_source(source_url or "", source_type)
+        elif is_upload(source_type) and source_id:
+            saved = _source(source_id)
+            if saved.source_type != source_type or not saved.upload_filename:
+                raise UserError("Choose a file first.")
+            df = read_spreadsheet(UPLOADS_DIR / saved.upload_filename, source_type)
         else:
-            return templates.TemplateResponse("partials/preview_table.html", {
-                "request": request,
-                "events": [],
-                "columns": [],
-                "mapping": {},
-                "error": "Please provide a file or URL",
-            })
+            raise UserError("Choose a file or enter a link first.")
 
         columns = list(df.columns)
         mapping = _mapping_from_form(
             col_event_name, col_date, col_start_time, col_end_time,
             col_location, col_description, col_home_team, col_away_team,
         )
-        if not mapping.get("date"):
+        if mapping["date"] not in columns:
             mapping = auto_detect_columns(columns)
-
-        parsed = dataframe_to_events(df, mapping)
-        duration = default_duration_minutes or 90
         parsed = enrich_events(
-            parsed,
+            dataframe_to_events(df, mapping),
             kid_name=_blank(kid_name),
             sport=_blank(sport),
-            duration_minutes=duration,
+            duration_minutes=default_duration_minutes or 90,
         )
-        events = [e.model_dump() for e in parsed]
-
-        return templates.TemplateResponse("partials/preview_table.html", {
-            "request": request,
-            "events": events,
-            "columns": columns,
-            "mapping": mapping,
-            "error": None,
-        })
-
-    except Exception as exc:
+        events = [event.model_dump() for event in parsed]
+        if not events:
+            error = "No events were found. Check which column holds the date."
+    except UserError as exc:
+        error = str(exc)
+    except Exception:
         logger.exception("Preview failed")
-        return templates.TemplateResponse("partials/preview_table.html", {
-            "request": request,
-            "events": [],
-            "columns": [],
-            "mapping": {},
-            "error": str(exc),
-        })
+        error = "That schedule could not be read. The details are in the server log."
+    return render(request, "partials/preview.html", events=events, columns=columns, mapping=mapping, error=error)
+
+
+@router.get("/avatar/{user_id}")
+def avatar(request: Request, user_id: int) -> Response:
+    """Your own picture. Admins see everyone's."""
+    me = request.state.user
+    picture = avatars.load(user_id) if me and (me.is_admin or me.id == user_id) else None
+    if not picture:
+        raise HTTPException(404, "There is no picture.")
+    return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

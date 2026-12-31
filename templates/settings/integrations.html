@@ -1,0 +1,22 @@
+{% extends "settings/layout.html" %}
+{% import "macros.html" as ui %}
+{% block tab %}
+<section class="rows">
+    {% set on = settings.ollama_url %}
+    {% call ui.row("Ollama", "Suggests which column holds the date, time and place. " ~ (ollama_error if on and ollama_error else (settings.ollama_model ~ " at " ~ settings.ollama_url if on else "")),
+                   badge="Error" if on and ollama_error else ("On" if on else "Off"), good=on and not ollama_error, bad=on and ollama_error) %}
+    {% if on %}
+    <button type="button" class="ghost" id="ollama-test" data-test-ollama="{{ settings.ollama_url }}">Test</button>
+    <button type="button" class="ghost" id="ollama-edit" data-dialog="/settings/ollama/edit">Edit</button>
+    <button type="button" class="ghost danger-text" id="ollama-remove" data-confirm="Remove Ollama?" data-confirm-text="Ask AI goes away. Calendars and their column choices stay as they are."
+            data-confirm-action="Remove Ollama" data-url="/settings/ollama">Remove</button>
+    {% else %}
+    <button type="button" class="ghost" id="ollama-edit" data-dialog="/settings/ollama/edit">Add Ollama</button>
+    {% endif %}
+    {% endcall %}
+    {% set lookup = settings.address_lookup != "0" %}
+    {% call ui.row("OpenStreetMap", "Turns the name of a park or gym into a street address. The names are sent to openstreetmap.org.", badge="On" if lookup else "Off", good=lookup) %}
+    <input type="checkbox" role="switch" aria-label="OpenStreetMap address lookup" id="address-lookup" data-option="address_lookup" {% if lookup %}checked{% endif %}>
+    {% endcall %}
+</section>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% import "macros.html" as ui %}
+{% set shown = provider.app_url if provider else here %}
+{% call ui.dialog("Edit provider" if provider else "Add provider", "/admin/sign-in/sso", "Save provider", "regular", "Any OpenID Connect provider works, such as Authentik.") %}
+{{ ui.field("name", "Name", provider.name if provider else "", required=True, hint="Shown on the sign-in button.", extra='maxlength="40"') }}
+{{ ui.field("app_url", "Address of this app", shown, type="url", required=True, hint="People have to open the app here to use single sign-on.", extra='inputmode="url" data-grants') }}
+<div class="field">
+    <span class="label">Callback address</span>
+    <div class="feed-address"><code data-callback="{{ callback }}">{{ shown ~ callback }}</code></div>
+    <small>Enter this at your provider.</small>
+</div>
+{{ ui.field("issuer", "Issuer address", provider.issuer if provider else "", type="url", required=True, hint="For example https://auth.example.com/application/o/calendars/", extra='inputmode="url" data-grants') }}
+{{ ui.field("client_id", "Client ID", provider.client_id if provider else "", required=True, extra='data-grants autocapitalize="none" spellcheck="false"') }}
+{{ ui.field("client_secret", "Client secret", type="password", autocomplete="new-password", required=not provider, extra="data-grants",
+    hint="Saved. Leave blank to keep it." if provider else "Stored encrypted, and never shown again.") }}
+<label class="switch"><input type="checkbox" role="switch" name="enabled" value="true" data-grants {% if not provider or provider.enabled %}checked{% endif %}>
+    <span>Offer it on the sign-in page<small>Passwords keep working beside it.</small></span></label>
+<label class="switch"><input type="checkbox" role="switch" name="auto_join" value="true" {% if provider and provider.auto_join %}checked{% endif %}>
+    <span>Create accounts by itself<small>Anyone your provider lets in gets an account here. Otherwise people connect it from their own account.</small></span></label>
+{{ ui.confirm_admin(user, always=not provider) }}
+<button type="button" class="ghost" data-test-form="/admin/sign-in/sso/try">Test</button>
+<p class="test-result" role="status"></p>
+{% endcall %}

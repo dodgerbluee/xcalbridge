@@ -1,0 +1,35 @@
+{% extends "settings/layout.html" %}
+{% import "macros.html" as ui %}
+{% block tab %}
+<section class="rows">
+    {% call ui.row("Time zone", "Event times in every feed use it. Feeds update within a minute.") %}
+    <select aria-label="Time zone" id="timezone" data-option="timezone">
+        {% if settings.timezone not in zones %}<option selected>{{ settings.timezone }}</option>{% endif %}
+        <optgroup label="Common">
+            {% for zone in common_zones %}<option value="{{ zone }}" {% if zone == settings.timezone %}selected{% endif %}>{{ zone.replace("_", " ") }}</option>{% endfor %}
+        </optgroup>
+        <optgroup label="All time zones">
+            {% for zone in zones if zone not in common_zones %}<option value="{{ zone }}" {% if zone == settings.timezone %}selected{% endif %}>{{ zone.replace("_", " ") }}</option>{% endfor %}
+        </optgroup>
+    </select>
+    {% endcall %}
+    {% call ui.row("Sync", "How often to read every schedule again.") %}
+    <select aria-label="Sync" id="sync-interval" data-option="sync_interval_hours">
+        {% for hours, label in intervals %}<option value="{{ hours }}" {% if hours|string == settings.sync_interval_hours %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% call ui.row("Event length", "Suggested for new calendars whose schedule has no end times.") %}
+    <select aria-label="Event length" id="event-length" data-option="default_event_duration_minutes">
+        {% for minutes, label in durations %}<option value="{{ minutes }}" {% if minutes|string == settings.default_event_duration_minutes %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% endcall %}
+    {% if admin %}
+    {% call ui.row("Known places", "The street addresses of parks and gyms you play at. They are used before OpenStreetMap.", badge=places|length if places else "") %}
+    <button type="button" class="ghost" id="places-edit" data-dialog="/settings/places/edit">Edit</button>
+    {% endcall %}
+    {% call ui.row("Links to your own network", "Allow schedule links that point to this server or another device at home. Turn it off if you only use links on the internet.") %}
+    <input type="checkbox" role="switch" aria-label="Links to your own network" id="private-links" data-option="allow_private_links" {% if settings.allow_private_links == "1" %}checked{% endif %}>
+    {% endcall %}
+    {% endif %}
+</section>
+{% endblock %}

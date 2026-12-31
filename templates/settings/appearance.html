@@ -1,0 +1,13 @@
+{% extends "settings/layout.html" %}
+{% import "macros.html" as ui %}
+{% block tab %}
+<section class="rows">
+    {% call ui.row("Theme", "Kept on this device.") %}
+    <select aria-label="Theme" id="theme" data-theme-choice>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+    </select>
+    {% endcall %}
+</section>
+{% endblock %}

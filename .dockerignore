@@ -8,3 +8,5 @@ venv/
 data/
 *.md
 .DS_Store
+.env*
+tests/
