@@ -26,6 +26,9 @@ COPY static/ static/
 # Create data directories
 RUN mkdir -p /data/feeds /data/uploads
 
+ARG VERSION=dev
+ENV APP_VERSION=$VERSION
+
 EXPOSE 8080
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
