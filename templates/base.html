@@ -32,7 +32,7 @@
                     {% endif %}
                 </button>
                 <div class="menu-items" id="menu-items" hidden>
-                    {% if user %}<p class="menu-who"><strong>{{ user.username }}</strong>{% if user.name != user.username %}<small>{{ user.name }}</small>{% endif %}</p>{% endif %}
+                    {% if user %}<p class="menu-who"><strong>{{ user.username }}</strong></p>{% endif %}
                     <button type="button" data-theme-toggle><span class="when-light">{{ icon("moon") }}Dark mode</span><span class="when-dark">{{ icon("sun") }}Light mode</span></button>
                     <a href="/settings">{{ icon("settings") }}Settings</a>
                     {% if user and user.is_admin %}<a href="/admin">{{ icon("shield") }}Admin</a>{% endif %}
@@ -42,7 +42,10 @@
                     {% else %}
                     <a href="/setup">{{ icon("user") }}Create admin account</a>
                     {% endif %}
-                    <a class="menu-version" href="{{ source_url }}/releases" target="_blank" rel="noopener">Version {{ version }}</a>
+                    <div class="menu-version">
+                        <a href="{{ source_url }}" target="_blank" rel="noopener noreferrer" aria-label="xCalBridge on GitHub">{{ icon("github") }}GitHub</a>
+                        <a href="{{ source_url }}/releases" target="_blank" rel="noopener noreferrer" aria-label="Version {{ version }}, release notes">{{ version }}{{ icon("tag") }}</a>
+                    </div>
                 </div>
             </div>
             {% endif %}
