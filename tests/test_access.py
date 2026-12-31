@@ -399,7 +399,8 @@ class SignInTests(AppTest):
                 return exc.status
 
         ways = [lambda n=n: accounts.authenticate(f"junk{n}", "wrong", f"198.51.100.{n}") for n in range(20)]
-        ways += [lambda n=n: accounts.confirm_password(1, "wrong") for n in range(20)]
+        robin = accounts.get_user(1)
+        ways += [lambda n=n: accounts.confirm_password(robin, "wrong", accounts.Session("x", 0, 0)) for n in range(20)]
         ways += [lambda n=n: accounts.create_user("", f"new{n}", "", PASSWORD) for n in range(20)]
         ways += [lambda n=n: accounts.reset_password("nobody", PASSWORD) for n in range(20)]
         hasher = mock.Mock(hash=mock.Mock(side_effect=lambda _: slow() and "x"), verify=mock.Mock(side_effect=slow))
@@ -546,6 +547,26 @@ class PeopleTests(AppTest):
             "current_password": PASSWORD, "new_password": "another long one", "confirm_password": "another long one"})
         self.assertEqual(answer.status_code, 429)
         self.assertEqual(self.edit(name="Samuel").status_code, 200)
+
+    def test_a_stolen_session_cannot_use_up_the_owners_tries(self):
+        stolen, elsewhere = self.client, self.signed_in("robin")
+        form = {"new_password": "another long one", "confirm_password": "another long one"}
+        ways = [("/settings/account/password", form), ("/settings/account/profile", {"username": "robin2"}),
+                ("/settings/account/delete", {}), *self.GRANTS]
+        for path, data in ways:
+            accounts._failures.clear()
+            for _ in range(10):
+                self.assertEqual(self.send("POST", path, stolen, data={**data, "current_password": "wrong"}).status_code, 400)
+            self.assertEqual(self.send("POST", path, stolen, data={**data, "current_password": PASSWORD}).status_code, 429)
+            answer = self.send("POST", path, elsewhere, data={**data, "current_password": "wrong"})
+            self.assertEqual(answer.status_code, 400, path)
+        # Only the stored hash of the session is kept, and the owner can still change the password
+        token = stolen.cookies["xcalbridge_session"]
+        self.assertNotIn(token, str(accounts._failures))
+        self.assertEqual(len(accounts._failures), 2)
+        answer = self.send("POST", ways[0][0], elsewhere, data={**form, "current_password": PASSWORD})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(stolen.get("/api/sources").status_code, 401)
 
     def test_other_changes_need_no_password(self):
         with mock.patch("services.accounts._matches", side_effect=AssertionError("asked")):
