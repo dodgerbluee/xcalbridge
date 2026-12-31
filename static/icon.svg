@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="10" fill="#0a62a6"/><g transform="translate(9 9) scale(1.25)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v3M16 2v3M3 9h18M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/><rect x="3" y="3" width="18" height="18" rx="2"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="xCalBridge">
+<style>.r{stroke:#2a1266}@media (prefers-color-scheme:dark){.r{stroke:#cdbbff}}</style>
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b2be0"/><stop offset=".55" stop-color="#d63aa6"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient>
+<clipPath id="page"><rect x="16" y="60" width="480" height="440" rx="104"/></clipPath></defs>
+<g clip-path="url(#page)"><path fill="url(#sky)" d="M16 60h480v360H16z"/><circle cx="256" cy="336" r="84" fill="#ffd65c"/><path fill="#2a1266" d="M16 392h480v108H16z"/>
+<path fill="none" stroke="#fff" stroke-width="28" d="M142 210Q256 440 370 210M142 210Q100 320 0 360M370 210Q412 320 512 360"/>
+<path fill="none" stroke="#fff" stroke-width="42" stroke-linecap="round" d="M142 200v236M370 200v236"/><path fill="#fff" d="M16 368h480v40H16z"/></g>
+<path class="r" fill="none" stroke-width="46" stroke-linecap="round" d="M156 36v72M356 36v72"/>
+</svg>
