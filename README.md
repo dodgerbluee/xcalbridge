@@ -1,123 +1,29 @@
 # xCalBridge
 
-[![CI](https://github.com/dodgerbluee/xcalbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/dodgerbluee/xcalbridge/actions/workflows/ci.yml)
+xCalBridge turns sports schedules (Excel, CSV and PDF) into calendar feeds that Apple Calendar, Google Calendar and other apps can subscribe to.
 
-A lightweight, self-hosted application that converts sports schedules (Excel/CSV) into ICS calendar feeds. Designed for homelab deployment.
+![The list of calendars](docs/screenshot.png)
 
-## What It Does
+## What it does
 
-xCalBridge acts as a universal bridge between sports schedule sources and ICS calendar feeds. Upload or link to spreadsheets from platforms like GotSport, TeamSideline, RankOne, or Mojo, and the app generates subscribable ICS feeds that work with:
+- Reads a schedule from an uploaded file or a link, and finds the date, time and place columns by itself.
+- Shows the events before you save, so you can correct or remove some.
+- Gives each calendar a feed address such as `/feeds/billy_football_spring_27.ics`. The address never changes, even if you rename the calendar.
+- Reads links again on a schedule. Events you edited from an uploaded file stay as you left them.
+- Looks up street addresses with OpenStreetMap, and can ask your own Ollama server which column is which. Both are optional.
 
-- Apple Calendar
-- Google Calendar
-- Nextcloud Calendar
-- Radicale
-- vdirsyncer
-- Any CalDAV client
-
-## Quick Start
-
-### Option 1: Pull from GHCR (recommended)
-
-```bash
-docker pull ghcr.io/dodgerbluee/xcalbridge:latest
-docker run -d -p 8080:8080 -v xcalbridge-data:/data ghcr.io/dodgerbluee/xcalbridge:latest
-```
-
-### Option 2: Build locally
-
-```bash
-git clone https://github.com/dodgerbluee/xcalbridge.git
-cd xcalbridge
-docker build -t xcalbridge .
-docker run -d -p 8080:8080 -v xcalbridge-data:/data xcalbridge
-```
-
-- **Web UI:** http://localhost:8080
-- **ICS Feeds:** http://localhost:8080/feeds/{calendar_name}.ics
-
-## Homelab Deployment
-
-Copy the `docker-compose.yml` below (or clone the repo) and run `docker compose up -d`:
-
-```yaml
-services:
-  xcalbridge:
-    image: ghcr.io/dodgerbluee/xcalbridge:latest
-    container_name: xcalbridge
-    ports:
-      - "8080:8080"
-    volumes:
-      - xcalbridge-data:/data
-    environment:
-      - DATA_DIR=/data
-      - SYNC_INTERVAL_HOURS=3    # how often to re-fetch URL sources
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]
-      interval: 60s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-
-volumes:
-  xcalbridge-data:
-```
-
-### Behind a reverse proxy (Traefik, Caddy, nginx)
-
-If you run a reverse proxy, drop the `ports` section and add your proxy labels. For example with **Traefik**:
-
-```yaml
-services:
-  xcalbridge:
-    image: ghcr.io/dodgerbluee/xcalbridge:latest
-    container_name: xcalbridge
-    volumes:
-      - xcalbridge-data:/data
-    environment:
-      - DATA_DIR=/data
-      - SYNC_INTERVAL_HOURS=3
-    restart: unless-stopped
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.xcalbridge.rule=Host(`cal.yourdomain.com`)"
-      - "traefik.http.routers.xcalbridge.entrypoints=websecure"
-      - "traefik.http.routers.xcalbridge.tls.certresolver=letsencrypt"
-      - "traefik.http.services.xcalbridge.loadbalancer.server.port=8080"
-    networks:
-      - proxy
-
-volumes:
-  xcalbridge-data:
-
-networks:
-  proxy:
-    external: true
-```
-
-Then subscribe to feeds at `https://cal.yourdomain.com/feeds/{calendar_name}.ics` from any calendar app.
-
-## Features
-
-- **Multiple source types:** Excel upload, CSV upload, Excel URL, CSV URL
-- **Auto-detect columns:** Automatically maps common column names (Date, Time, Location, etc.)
-- **Preview before saving:** Parse and preview events before creating a source
-- **Background sync:** Automatically refreshes URL-based sources every 3 hours
-- **Manual sync:** Force-refresh any source from the dashboard
-- **RFC 5545 compliant:** Generated ICS files include UID, DTSTART, DTEND, SUMMARY, LOCATION, DESCRIPTION
-- **Clean feed URLs:** `/feeds/natalie_softball.ics`, `/feeds/gregory_soccer.ics`
-
-## Supported Source Formats
+### Schedules it reads
 
 | Source Type    | Input                          | Example                                    |
 |---------------|-------------------------------|--------------------------------------------|
-| Excel Upload  | `.xlsx` file upload           | Schedule downloaded from GotSport          |
-| CSV Upload    | `.csv` file upload            | Exported schedule from TeamSideline        |
-| Excel URL     | Direct link to `.xlsx` file   | `https://example.com/schedule.xlsx`        |
-| CSV URL       | Direct link to `.csv` file    | `https://example.com/schedule.csv`         |
+| Excel upload  | `.xlsx` file upload           | Schedule downloaded from GotSport          |
+| CSV upload    | `.csv` file upload            | Exported schedule from TeamSideline        |
+| Excel link    | Direct link to `.xlsx` file   | `https://example.com/schedule.xlsx`        |
+| CSV link      | Direct link to `.csv` file    | `https://example.com/schedule.csv`         |
+| PDF upload    | `.pdf` file upload            | i9 Sports schedule, also when scanned      |
+| PDF link      | Direct link to `.pdf` file    | `https://example.com/schedule.pdf`         |
 
-## Column Mapping
+### Columns
 
 The app auto-detects common column names. You can also manually map columns:
 
@@ -130,85 +36,90 @@ The app auto-detects common column names. You can also manually map columns:
 | Location      | Location, Venue, Field, Stadium, Facility |
 | Description   | Description, Notes, Details, Comments     |
 
-## API Endpoints
+## Install
 
-| Method   | Endpoint                      | Description              |
-|----------|-------------------------------|--------------------------|
-| `GET`    | `/feeds/{name}.ics`           | ICS calendar feed        |
-| `GET`    | `/api/sources`                | List all sources         |
-| `POST`   | `/api/sources`                | Create a new source      |
-| `PUT`    | `/api/sources/{id}`           | Update a source          |
-| `DELETE` | `/api/sources/{id}`           | Delete a source          |
-| `POST`   | `/api/sources/{id}/sync`      | Force immediate sync     |
+Paste this into Portainer, or save it as `docker-compose.yml` and run `docker compose up -d`:
 
-## Configuration
+```yaml
+services:
+  xcalbridge:
+    image: ghcr.io/dodgerbluee/xcalbridge:latest
+    container_name: xcalbridge
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - xcalbridge-data:/data
+    environment:
+      - TIMEZONE=America/Chicago
 
-Environment variables:
-
-| Variable             | Default | Description                        |
-|---------------------|---------|------------------------------------|
-| `DATA_DIR`          | `data`  | Base directory for all data        |
-| `SYNC_INTERVAL_HOURS` | `3`   | Hours between automatic syncs      |
-| `HOST`              | `0.0.0.0` | Server bind address             |
-| `PORT`              | `8080`  | Server port                        |
-
-## Data Persistence
-
-All data is stored under the `DATA_DIR`:
-
-```
-data/
-  db.sqlite          # Source configuration database
-  feeds/             # Generated ICS calendar files
-  uploads/           # Uploaded spreadsheet files
+volumes:
+  xcalbridge-data:
 ```
 
-Mount `./data:/data` in Docker to persist across container restarts.
+`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder.
+
+## First run
+
+Open <http://localhost:8080> and create the admin account. Do this before you let others reach the app, because the first person to open it can claim it. The admin adds more people under **Admin > Users**.
+
+**Calendar feeds never ask for a sign-in**, because calendar apps cannot answer one. Anyone who knows a feed address can read that calendar.
+
+If you use a reverse proxy, let it set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
+
+If an admin forgets their password:
+
+```bash
+docker exec -it xcalbridge python manage.py reset-password USERNAME
+```
+
+### Links to your own network
+
+A new install only opens schedule links on the internet. To use a file on another device at home, turn on **Settings > Calendars > Links to your own network**.
+
+## Back up and upgrade
+
+Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/` and `venue_cache.json`. Stop the container before you copy it, or the copy may miss recent changes.
+
+To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v1`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+
+### Upgrading from a version without accounts
+
+- Nothing is locked. The app stays open until you choose **Create admin account**. Feed addresses keep working before and after.
+- Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
+- The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. If the storage does not allow that, the app keeps running as root and says so in its log.
+
+## API
+
+| Method   | Address                  | What it does       |
+|----------|--------------------------|--------------------|
+| `GET`    | `/feeds/{name}.ics`      | Calendar feed, open to everyone |
+| `GET`    | `/api/sources`           | List calendars     |
+| `POST`   | `/api/sources`           | Add a calendar     |
+| `PUT`    | `/api/sources/{id}`      | Change a calendar  |
+| `DELETE` | `/api/sources/{id}`      | Delete a calendar  |
+| `POST`   | `/api/sources/{id}/sync` | Sync a calendar    |
+| `GET`    | `/healthz`               | Health and version, open to everyone |
+
+```bash
+curl -u USERNAME:PASSWORD http://localhost:8080/api/sources
+```
 
 ## Development
 
-Run locally without Docker:
+Needs Python 3.12, and Tesseract to read scanned PDFs.
 
 ```bash
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+pip install -r requirements-dev.txt
+uvicorn main:app --port 8080 --reload
+
+ruff check .
+mypy main.py manage.py tests
+python -m unittest discover -s tests -t .
 ```
 
-The app will be available at http://localhost:8080 with auto-reload enabled.
+It is a FastAPI app with server-rendered pages, a small script in `static/app.js` and SQLite. Build an image that shows a release number with `docker build --build-arg VERSION=1.2.3 .`; without it, the menu shows `dev`.
 
-## Architecture
+## License
 
-```
-main.py              # FastAPI app, lifespan, router mounts
-config.py            # Settings and path constants
-database.py          # SQLite CRUD operations
-models.py            # Pydantic models
-routes/
-  api.py             # REST API endpoints
-  feeds.py           # ICS feed serving
-  ui.py              # HTMX-powered web UI
-services/
-  parser.py          # Excel/CSV parsing + column detection
-  ics_generator.py   # ICS file generation (ics.py)
-  sync.py            # Sync pipeline orchestration
-  scheduler.py       # APScheduler background worker
-templates/           # Jinja2 + HTMX templates
-static/              # CSS
-data/                # SQLite DB, feeds, uploads (mounted volume in Docker)
-```
-
-## CI/CD
-
-The project uses GitHub Actions to automatically:
-
-- **Build** the Docker image on every push and pull request to `main`
-- **Push** the image to GitHub Container Registry (`ghcr.io`) on pushes to `main`
-- Images are tagged with `latest` and the git commit SHA
-
-## Tech Stack
-
-- **Backend:** Python, FastAPI, SQLite
-- **Frontend:** HTMX, Jinja2, Pico CSS
-- **Libraries:** pandas, openpyxl, ics.py, APScheduler, httpx
-- **Container:** Docker, single container
-- **CI/CD:** GitHub Actions, GHCR
+[PolyForm Noncommercial 1.0.0](LICENSE). Free to use, change and share for noncommercial purposes. Bundled files keep their own licences, listed in [NOTICE](NOTICE).

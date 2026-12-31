@@ -69,14 +69,14 @@ async function refresh(focusId) {
     if (held && held !== 'page') (document.getElementById(held) || $('#page')).focus({ preventScroll: true });
 }
 
-function finish(result, focusId) {
+async function finish(result, focusId) {
     if (result.goto) {
         if (result.toast) sessionStorage.setItem('toast', result.toast);
         location.assign(result.goto);
         return;
     }
+    await refresh(focusId);
     toast(result.toast);
-    return refresh(focusId);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,7 +269,7 @@ function setUpCalendar(box) {
     const showName = () => {
         const year = parseInt(field('year').value, 10);
         const parts = ['kid_name', 'sport', 'season'].map(name => field(name).value.trim());
-        parts.push(year > 0 ? String(year % 100).padStart(2, '0') : '');
+        if (parts.some(Boolean)) parts.push(year > 0 ? String(year % 100).padStart(2, '0') : '');
         $('[data-name]', box).textContent = parts.filter(Boolean).join(' ') || '—';
     };
     const showSource = () => {
@@ -490,6 +490,7 @@ let syncTimer;
 function prepare() {
     const choice = $('[data-theme-choice]');
     if (choice) choice.value = window.theme.choice();
+    $('.tabs [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
     const notice = $('#open-notice');
     if (notice) notice.hidden = localStorage.getItem('open-notice') === 'dismissed';
     $$('[data-feed]').forEach(link => { link.textContent = link.href; });

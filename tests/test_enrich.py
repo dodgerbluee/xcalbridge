@@ -35,8 +35,8 @@ class FieldExtractionTests(unittest.TestCase):
 class TitleTests(unittest.TestCase):
     def test_full_title(self):
         self.assertEqual(
-            format_event_title("Ivy", "Soccer", "5A", "vs Mighty T-Rexes"),
-            "Ivy Soccer Field 5A vs Mighty T-Rexes",
+            format_event_title("Taylor", "Soccer", "5A", "vs Mighty T-Rexes"),
+            "Taylor Soccer Field 5A vs Mighty T-Rexes",
         )
 
     def test_already_prefixed_field(self):
@@ -47,7 +47,7 @@ class TitleTests(unittest.TestCase):
 
     def test_partial(self):
         self.assertEqual(format_event_title(None, None, None, "Practice"), "Practice")
-        self.assertEqual(format_event_title("Nat", None, None, "Practice"), "Nat Practice")
+        self.assertEqual(format_event_title("Tay", None, None, "Practice"), "Tay Practice")
 
 
 class DurationTests(unittest.TestCase):
@@ -103,12 +103,12 @@ class EnrichPipelineTests(unittest.TestCase):
                 start_time="18:00",
                 location="Maple Grove - Phase 1 - 5C - 20x30",
             )],
-            kid_name="Ivy",
+            kid_name="Taylor",
             sport="Soccer",
             duration_minutes=90,
         )
         ev = events[0]
-        self.assertEqual(ev.event_name, "Ivy Soccer Field 5C vs Mighty T-Rexes")
+        self.assertEqual(ev.event_name, "Taylor Soccer Field 5C vs Mighty T-Rexes")
         self.assertEqual(ev.location, "300 Example Ave, Springfield")
         self.assertEqual(ev.end_time, "19:30")
         self.assertIn("Maple Grove", ev.description or "")
@@ -126,7 +126,7 @@ class CalendarNameTests(unittest.TestCase):
         )
 
     def test_skips_blanks(self):
-        self.assertEqual(build_calendar_name("Ivy", "Soccer", None, 2026), "Ivy Soccer 26")
+        self.assertEqual(build_calendar_name("Taylor", "Soccer", None, 2026), "Taylor Soccer 26")
 
 
 if __name__ == "__main__":
