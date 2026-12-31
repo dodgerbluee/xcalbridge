@@ -1,1 +1,6 @@
 Required Notice: Copyright (c) 2026 dodgerbluee (https://github.com/dodgerbluee/xcalbridge)
+
+Bundled third-party files keep their own licences:
+
+- Pico CSS 2.1.1 (static/vendor/pico.min.css): licenses/pico-css.txt
+- Lucide icons (templates/icons.html, static/icon.svg): licenses/lucide.txt

@@ -1,0 +1,21 @@
+{% extends "settings/layout.html" %}
+{% import "macros.html" as ui %}
+{% block tab %}
+<section class="rows">
+    {% if user %}
+    {% call ui.row("Profile", user.name ~ " · " ~ user.username ~ (" · " ~ user.email if user.email else "")) %}
+    <button type="button" class="ghost" id="edit-profile" data-dialog="/settings/account/profile">Edit profile</button>
+    {% endcall %}
+    {% call ui.row("Password", "Changing it signs out your other devices.") %}
+    <button type="button" class="ghost" id="change-password" data-dialog="/settings/account/password">Change password</button>
+    {% endcall %}
+    {% call ui.row("This device", "Signed in until " ~ session.ends_at|when ~ ", or longer while you use the app.") %}
+    <button type="button" class="ghost" data-post="/sign-out">Sign out</button>
+    {% endcall %}
+    {% else %}
+    {% call ui.row("Accounts", "Anyone who can open this app can change your calendars. Create an admin account to ask for a sign-in. Calendar feeds stay open.", badge="Off") %}
+    <a role="button" href="/setup">Create admin account</a>
+    {% endcall %}
+    {% endif %}
+</section>
+{% endblock %}

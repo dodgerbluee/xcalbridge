@@ -1,0 +1,14 @@
+{% extends "settings/layout.html" %}
+{% import "macros.html" as ui %}
+{% block tab %}
+<section class="rows">
+    {% call ui.row("Export calendars", "One JSON file with every calendar and its events.") %}
+    <a role="button" class="ghost" href="/settings/export" download>{{ icon("download") }}Export</a>
+    {% endcall %}
+    {% if user %}
+    {% call ui.row("Delete account", "You can no longer sign in. The calendars and their feeds stay.") %}
+    <button type="button" class="ghost danger-text" id="delete-account" data-dialog="/settings/account/delete">Delete account</button>
+    {% endcall %}
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,203 @@
+"""Settings: calendars, integrations, appearance and your account."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date
+from typing import Any, Dict, List, Tuple
+from zoneinfo import available_timezones
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+
+from database import get_all_settings, list_sources, update_settings
+from models import EVENT_DURATION_OPTIONS
+from services import accounts, ai
+from services.errors import UserError
+from services.access import COOKIE, require_admin
+from services.scheduler import reschedule_sync
+from services.sync import rewrite_feeds
+from services.web import done, render
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/settings", include_in_schema=False)
+
+_INTERVALS = [(1, "Every hour"), (3, "Every 3 hours"), (6, "Every 6 hours"),
+              (12, "Every 12 hours"), (24, "Every day"), (168, "Every week")]
+_COMMON_ZONES = [
+    "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
+    "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Toronto",
+    "Europe/London", "Europe/Berlin", "Asia/Tokyo", "Australia/Sydney", "UTC",
+]
+
+
+def with_current(options: List[Tuple[int, str]], current: int, unit: str) -> List[Tuple[int, str]]:
+    """Keep a saved value on the list, even one this app no longer suggests."""
+    if current in dict(options):
+        return options
+    return sorted([*options, (current, f"{current} {unit}")])
+
+
+def _tabs(request: Request) -> List[Tuple[str, str]]:
+    tabs = [("calendars", "Calendars")]
+    if not request.state.accounts or request.state.user.is_admin:
+        tabs.append(("integrations", "Integrations"))
+    return tabs + [("appearance", "Appearance"), ("account", "Account"), ("data", "Your data")]
+
+
+@router.get("")
+def settings_home() -> Response:
+    return RedirectResponse("/settings/calendars", status_code=303)
+
+
+@router.get("/export")
+def export_calendars() -> Response:
+    fields = {"name", "slug", "source_type", "source_url", "kid_name", "sport", "season", "year",
+              "default_duration_minutes", "column_mapping", "last_sync"}
+    calendars: List[Dict[str, Any]] = []
+    for source in list_sources():
+        calendars.append({
+            **source.model_dump(include=fields),
+            "feed_url": source.feed_url,
+            "events": json.loads(source.events_json or "[]"),
+        })
+    return JSONResponse({"calendars": calendars}, headers={
+        "Content-Disposition": f'attachment; filename="xcalbridge-{date.today().isoformat()}.json"',
+    })
+
+
+@router.get("/{tab}")
+def settings_page(request: Request, tab: str) -> Response:
+    tabs = _tabs(request)
+    if tab not in dict(tabs):
+        return RedirectResponse("/settings/calendars", status_code=303)
+    settings = get_all_settings()
+    return render(
+        request, f"settings/{tab}.html", tabs=tabs, tab=tab, settings=settings,
+        intervals=with_current(_INTERVALS, int(settings["sync_interval_hours"]), "hours"),
+        durations=with_current(
+            EVENT_DURATION_OPTIONS, int(settings["default_event_duration_minutes"]), "minutes"),
+        common_zones=_COMMON_ZONES, zones=sorted(available_timezones()),
+        ollama_error=ai.last_error, session=request.state.session,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Calendars and integrations
+# ---------------------------------------------------------------------------
+
+def _number(value: str, low: int, high: int) -> str:
+    if not value.isdigit() or not low <= int(value) <= high:
+        raise HTTPException(400, f"Enter a number from {low} to {high}.")
+    return str(int(value))
+
+
+def _zone(value: str) -> str:
+    if value not in available_timezones():
+        raise HTTPException(400, "Choose a time zone from the list.")
+    return value
+
+
+_ANYONE = {
+    "timezone": _zone,
+    "sync_interval_hours": lambda value: _number(value, 1, 8760),
+    "default_event_duration_minutes": lambda value: _number(value, 15, 1440),
+}
+_ADMINS = {
+    "allow_private_links": lambda value: _number(value, 0, 1),
+    "address_lookup": lambda value: _number(value, 0, 1),
+}
+
+
+@router.post("/option/{key}")
+def save_option(request: Request, tasks: BackgroundTasks, key: str, value: str = Form("")) -> Dict[str, str]:
+    if key in _ADMINS:
+        require_admin(request)
+    check = _ADMINS.get(key) or _ANYONE.get(key)
+    if not check:
+        raise HTTPException(404, "There is no such setting.")
+    update_settings({key: check(value)})
+    logger.info("Setting changed: %s=%s", key, value)
+    if key == "timezone":
+        tasks.add_task(rewrite_feeds)
+    if key == "sync_interval_hours":
+        reschedule_sync(int(value))
+    return done("Saved")
+
+
+@router.get("/ollama/edit", dependencies=[Depends(require_admin)])
+def ollama_dialog(request: Request) -> Response:
+    return render(request, "dialogs/ollama.html", settings=get_all_settings())
+
+
+@router.post("/ollama", dependencies=[Depends(require_admin)])
+def save_ollama(ollama_url: str = Form(""), ollama_model: str = Form("")) -> Dict[str, str]:
+    url, model = ollama_url.strip().rstrip("/"), ollama_model.strip()
+    if not url.startswith(("http://", "https://")):
+        raise UserError("Enter an address that starts with http:// or https://.", "ollama_url")
+    if not model:
+        raise UserError("Enter the name of a model.", "ollama_model")
+    update_settings({"ollama_url": url, "ollama_model": model})
+    ai.last_error = ""
+    return done("Ollama saved")
+
+
+@router.delete("/ollama", dependencies=[Depends(require_admin)])
+def remove_ollama() -> Dict[str, str]:
+    update_settings({"ollama_url": ""})
+    ai.last_error = ""
+    return done("Ollama removed")
+
+
+# ---------------------------------------------------------------------------
+# Your account
+# ---------------------------------------------------------------------------
+
+def _me(request: Request) -> accounts.User:
+    if not request.state.user:
+        raise HTTPException(403, "Create an admin account first.")
+    return request.state.user
+
+
+@router.get("/account/{form}")
+def account_dialog(request: Request, form: str) -> Response:
+    _me(request)
+    if form not in ("profile", "password", "delete"):
+        raise HTTPException(404, "There is no such page.")
+    return render(request, f"dialogs/{form}.html")
+
+
+@router.post("/account/profile")
+def save_profile(
+    request: Request,
+    name: str = Form(""),
+    username: str = Form(""),
+    email: str = Form(""),
+    current_password: str = Form(""),
+) -> Dict[str, str]:
+    accounts.update_profile(_me(request).id, name, username, email, current_password,
+                            request.state.session.token_hash)
+    return done("Profile saved")
+
+
+@router.post("/account/password")
+def save_password(
+    request: Request,
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    confirm_password: str = Form(""),
+) -> Dict[str, str]:
+    if new_password != confirm_password:
+        raise accounts.AccountError("The two passwords don't match.", "confirm_password")
+    accounts.change_password(_me(request).id, current_password, new_password, request.state.session.token_hash)
+    return done("Password changed. Your other devices are signed out")
+
+
+@router.post("/account/delete")
+def delete_account(request: Request, current_password: str = Form("")) -> Response:
+    accounts.delete_own_account(_me(request).id, current_password)
+    response = JSONResponse(done(goto="/sign-in"))
+    response.delete_cookie(COOKIE, path="/")
+    return response

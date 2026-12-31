@@ -1,0 +1,22 @@
+{% extends "admin/layout.html" %}
+{% block tab %}
+<div class="page-head">
+    <h2>Users</h2>
+    <button type="button" id="add-user" data-dialog="/admin/users/new">{{ icon("plus") }}Add user</button>
+</div>
+<ul class="list">
+    {% for person in people %}
+    <li><button type="button" class="person" id="user-{{ person.id }}" data-dialog="/admin/users/{{ person.id }}/edit">
+        <span class="avatar" aria-hidden="true">{{ person.initial }}</span>
+        <span class="row-text">
+            <strong>{{ person.name }}</strong>
+            <small>{{ person.username }} · Last sign-in {{ person.last_sign_in|when }}</small>
+        </span>
+        <span class="badges">
+            {% if person.is_admin %}<span class="badge">Instance admin</span>{% endif %}
+            {% if person.disabled %}<span class="badge bad">Disabled</span>{% endif %}
+        </span>
+    </button></li>
+    {% endfor %}
+</ul>
+{% endblock %}

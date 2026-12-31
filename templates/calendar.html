@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ source.name }}{% endblock %}
+
+{% block content %}
+<a class="back" href="/">{{ icon("arrow-left") }}Calendars</a>
+<div class="page-head">
+    <h1>{{ source.name }} {{ ui.status(source) }}</h1>
+    <div class="row-control">
+        {{ ui.sync_button(source) }}
+        <button type="button" id="edit-{{ source.id }}" data-dialog="/sources/{{ source.id }}/form">{{ icon("pencil") }}Edit calendar</button>
+    </div>
+</div>
+<p class="muted">{{ source_types.get(source.source_type, source.source_type) }} · Last synced {{ source.last_sync|when }}</p>
+{% if source.status == "error" %}<p class="error-text">{{ source.error_message or "The last sync failed." }}</p>{% endif %}
+{{ ui.feed_address(source) }}
+{% if events %}
+<h2>{{ events|length }} event{{ "" if events|length == 1 else "s" }}</h2>
+<table class="stack">
+    <thead><tr><th scope="col">Event</th><th scope="col">Date</th><th scope="col">Start</th><th scope="col">End</th><th scope="col">Location</th></tr></thead>
+    <tbody>
+        {% for event in events %}
+        <tr>
+            <td data-label="Event">{{ event.event_name }}</td>
+            <td data-label="Date">{{ event.date }}</td>
+            <td data-label="Start">{{ event.start_time or "All day" }}</td>
+            <td data-label="End">{{ event.end_time or "—" }}</td>
+            <td data-label="Location">{{ event.location or "—" }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty"><h2>No events yet</h2><p>{% if source.status == "syncing" %}The schedule is being read. This page updates by itself.{% else %}Sync this calendar, or edit it to choose another schedule.{% endif %}</p></div>
+{% endif %}
+{% endblock %}

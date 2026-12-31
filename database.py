@@ -1,12 +1,18 @@
 """SQLite database setup and helpers."""
 
 import json
+import logging
+import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
+from zoneinfo import ZoneInfo
 
-from config import DB_PATH, DEFAULT_TIMEZONE
+from config import DB_PATH, DEFAULT_TIMEZONE, FEEDS_DIR, SYNC_INTERVAL_HOURS
 from models import Source, SourceCreate, SourceUpdate
+
+logger = logging.getLogger(__name__)
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS sources (
@@ -49,21 +55,69 @@ CREATE TABLE IF NOT EXISTS settings (
 
 # Default settings — inserted on first run if not present
 _DEFAULT_SETTINGS: Dict[str, str] = {
-    "ollama_url": "http://localhost:11434",
+    "ollama_url": "",
     "ollama_model": "llama3.2",
-    "sync_interval_hours": "3",
+    "address_lookup": "1",
+    "allow_private_links": "0",
+    "sync_interval_hours": str(SYNC_INTERVAL_HOURS),
     "default_event_duration_minutes": "90",
     "timezone": DEFAULT_TIMEZONE,
+    # New installs start by creating an admin. Older ones are asked, never forced.
+    "setup_required": "1",
 }
 
+# Used instead where the data comes from a version without these settings.
+_EXISTING_INSTALL_SETTINGS: Dict[str, str] = {
+    "ollama_url": "http://localhost:11434",
+    "allow_private_links": "1",
+    "setup_required": "0",
+}
 
-def _get_conn() -> sqlite3.Connection:
+# Forward only. Never edit an entry once it is released; add another.
+_MIGRATIONS = [
+    """
+    ALTER TABLE sources ADD COLUMN events_edited INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        email TEXT,
+        password_hash TEXT NOT NULL,
+        is_admin INTEGER NOT NULL DEFAULT 0,
+        disabled INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        last_sign_in TEXT
+    );
+    CREATE TABLE sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+    );
+    CREATE INDEX sessions_user ON sessions(user_id);
+    """,
+]
+
+
+@contextmanager
+def connect(immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    """Open the database for one transaction, then commit and close it."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    conn = sqlite3.connect(str(DB_PATH), timeout=10)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        with conn:
+            if immediate:
+                conn.execute("BEGIN IMMEDIATE")
+            yield conn
+    finally:
+        conn.close()
+
+
+_get_conn = connect
 
 
 def _migrate_sources(conn: sqlite3.Connection) -> None:
@@ -76,18 +130,65 @@ def _migrate_sources(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE sources ADD COLUMN {name} {typedef}")
 
 
+def _back_up(target: int) -> None:
+    """Copy the database aside before an upgrade changes it."""
+    copy = DB_PATH.with_name(f"{DB_PATH.name}.before-v{target}")
+    if copy.exists():
+        return
+    partial = copy.with_name(copy.name + ".tmp")
+    partial.unlink(missing_ok=True)
+    with connect() as conn:
+        conn.commit()
+        conn.execute("VACUUM INTO ?", (str(partial),))
+    os.chmod(partial, 0o600)
+    os.replace(partial, copy)
+    logger.info("Saved a copy of the database as %s", copy.name)
+
+
+def _check_default_timezone(existing: bool) -> None:
+    try:
+        ZoneInfo(DEFAULT_TIMEZONE)
+    except Exception:
+        message = f"TIMEZONE is not a known time zone: {DEFAULT_TIMEZONE!r}. Use a name such as America/Chicago."
+        if not existing:
+            raise SystemExit(message) from None
+        logger.warning(message)
+
+
 def init_db() -> None:
-    """Initialize the database schema."""
-    with _get_conn() as conn:
+    """Create the database, or bring an older one up to date."""
+    with connect() as conn:
+        existing = bool(conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sources'"
+        ).fetchone())
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    _check_default_timezone(existing)
+    if existing and version < len(_MIGRATIONS):
+        _back_up(len(_MIGRATIONS))
+
+    with connect() as conn:
         conn.execute(_CREATE_TABLE)
         conn.execute(_CREATE_SETTINGS_TABLE)
         _migrate_sources(conn)
-        # Seed default settings (only inserts if key doesn't already exist)
-        for key, value in _DEFAULT_SETTINGS.items():
+    for number, script in enumerate(_MIGRATIONS[version:], start=version + 1):
+        with connect() as conn:
+            conn.executescript(f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+        logger.info("Database upgraded to version %d", number)
+
+    defaults = dict(_DEFAULT_SETTINGS)
+    if existing:
+        defaults.update(_EXISTING_INSTALL_SETTINGS)
+    with connect() as conn:
+        for key, value in defaults.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                 (key, value),
             )
+        # A sync cut off by a restart would otherwise look busy for ever.
+        conn.execute(
+            "UPDATE sources SET status = CASE WHEN last_sync IS NULL THEN 'pending' ELSE 'synced' END "
+            "WHERE status = 'syncing'"
+        )
 
 
 def _row_to_source(row: sqlite3.Row) -> Source:
@@ -120,6 +221,19 @@ def get_source_by_slug(slug: str) -> Optional[Source]:
     return _row_to_source(row) if row else None
 
 
+def unique_slug(slug: str) -> str:
+    """Return the slug, or slug_2 and so on when that feed address is in use.
+
+    A feed file without a source is the old address of a calendar that an
+    earlier version renamed. Someone may still subscribe to it.
+    """
+    candidate, number = slug, 1
+    while get_source_by_slug(candidate) or (FEEDS_DIR / f"{candidate}.ics").exists():
+        number += 1
+        candidate = f"{slug}_{number}"
+    return candidate
+
+
 def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] = None) -> Source:
     now = datetime.now(timezone.utc).isoformat()
     mapping_json = json.dumps(data.column_mapping) if data.column_mapping else "{}"
@@ -136,7 +250,9 @@ def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] 
              data.events_json, now, now),
         )
         source_id = cur.lastrowid
-    return get_source(source_id)  # type: ignore[return-value]
+    created = get_source(source_id or 0)
+    assert created is not None
+    return created
 
 
 def update_source(source_id: int, data: SourceUpdate, upload_filename: Optional[str] = None) -> Optional[Source]:
@@ -165,17 +281,14 @@ def update_source(source_id: int, data: SourceUpdate, upload_filename: Optional[
     else:
         mapping_json = json.dumps(existing.column_mapping)
 
-    # Regenerate slug if name changed
-    from services.sync import slugify
-    slug = slugify(name)
-
+    # The slug never changes: calendar apps are subscribed to the feed address.
     with _get_conn() as conn:
         conn.execute(
-            """UPDATE sources SET name=?, slug=?, source_type=?, source_url=?,
+            """UPDATE sources SET name=?, source_type=?, source_url=?,
                upload_filename=?, column_mapping=?, kid_name=?, sport=?, season=?,
                year=?, default_duration_minutes=?, events_json=?, updated_at=?
                WHERE id=?""",
-            (name, slug, source_type, source_url, uf, mapping_json, kid_name, sport,
+            (name, source_type, source_url, uf, mapping_json, kid_name, sport,
              season, year, duration, events_json, now, source_id),
         )
     return get_source(source_id)
@@ -213,13 +326,13 @@ def update_column_mapping(source_id: int, mapping: dict) -> None:
         )
 
 
-def update_source_events(source_id: int, events_json: str) -> None:
+def update_source_events(source_id: int, events_json: str, edited: bool = False) -> None:
     """Persist the last generated/edited event list."""
     now = datetime.now(timezone.utc).isoformat()
     with _get_conn() as conn:
         conn.execute(
-            "UPDATE sources SET events_json=?, updated_at=? WHERE id=?",
-            (events_json, now, source_id),
+            "UPDATE sources SET events_json=?, events_edited=?, updated_at=? WHERE id=?",
+            (events_json, int(edited), now, source_id),
         )
 
 
