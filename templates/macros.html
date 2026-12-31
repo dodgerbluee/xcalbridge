@@ -115,9 +115,13 @@
 {% if source.status == "error" %}<p class="error-text">{{ source.error_message if source.error_message and source.access != "view" else "The last sync failed." }}</p>{% endif %}
 {% endmacro %}
 
+{% macro copy_feed(source) %}
+<button type="button" class="icon-button" data-copy="{{ source.feed_url }}" aria-label="Copy the feed address of {{ source.name }}" title="Copy feed address">{{ icon("copy") }}</button>
+{% endmacro %}
+
 {% macro feed_address(source) %}
 <div class="feed-address">
     <a href="{{ source.feed_url }}" data-feed>{{ source.feed_url }}</a>
-    <button type="button" class="icon-button" data-copy="{{ source.feed_url }}" aria-label="Copy the feed address of {{ source.name }}">{{ icon("copy") }}</button>
+    {{ copy_feed(source) }}
 </div>
 {% endmacro %}
