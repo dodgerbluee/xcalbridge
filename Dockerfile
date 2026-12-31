@@ -10,8 +10,10 @@ WORKDIR /app
 # Tesseract is required to read image-only schedule PDFs (i9 Sports, scans)
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app \
+    && rm -rf /var/lib/apt/lists/*
+
+# The app's own user. The entrypoint hands /data to it.
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app \
     && mkdir -p /data/feeds /data/uploads \
     && chown -R app:app /data
 

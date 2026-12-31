@@ -124,7 +124,7 @@ class PageTests(AppTest):
         self.assertNotIn("<img", page.text)
 
     def test_version_and_export(self):
-        self.assertIn("Version dev", self.client.get("/").text)
+        self.assertIn(f"Version {config.VERSION}", self.client.get("/").text)
         self.add_calendar()
         exported = self.client.get("/settings/export").json()
         self.assertEqual(len(exported["calendars"][0]["events"]), 2)
