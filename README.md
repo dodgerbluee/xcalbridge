@@ -201,9 +201,9 @@ data/                # SQLite DB, feeds, uploads (mounted volume in Docker)
 
 The project uses GitHub Actions to automatically:
 
-- **Build** the Docker image on every push and pull request to `main`
-- **Push** the image to GitHub Container Registry (`ghcr.io`) on pushes to `main`
-- Images are tagged with `latest` and the git commit SHA
+- **Test** every pull request, then build the image and start it
+- **Publish** the newest build of `main` as `dev`
+- **Release** by running the "Promote to latest" workflow, which turns `dev` into a numbered version and `latest`
 
 ## Tech Stack
 
