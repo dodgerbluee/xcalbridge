@@ -3,5 +3,7 @@
 {{ ui.field("name", "Name", user.name, autocomplete="name") }}
 {{ ui.field("username", "Username", user.username, autocomplete="username", required=True, hint="You sign in with it.", extra='autocapitalize="none" spellcheck="false"') }}
 {{ ui.field("email", "Email", user.email, type="email", autocomplete="email", hint="Optional.") }}
+{% if user.has_password %}
 {{ ui.field("current_password", "Current password", type="password", autocomplete="current-password", hint="Needed to change your username or email. That signs out your other devices.") }}
+{% endif %}
 {% endcall %}

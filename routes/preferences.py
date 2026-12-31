@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date
-from typing import Any, Dict, List, Tuple
+from typing import Dict, List, Tuple
 from zoneinfo import available_timezones
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from database import get_all_settings, list_sources, update_settings
+from database import get_all_settings, update_settings
 from models import EVENT_DURATION_OPTIONS
-from services import accounts, ai
+from services import accounts, ai, avatars, sso, transfer
 from services.errors import UserError
-from services.access import COOKIE, require_admin
+from services.access import COOKIE, client_address, require_admin, set_attempt
 from services.scheduler import reschedule_sync
+from services.sources import read_upload
 from services.sync import rewrite_feeds
 from services.web import done, render
 
@@ -54,18 +54,25 @@ def settings_home() -> Response:
 
 @router.get("/export")
 def export_calendars() -> Response:
-    fields = {"name", "slug", "source_type", "source_url", "kid_name", "sport", "season", "year",
-              "default_duration_minutes", "column_mapping", "last_sync"}
-    calendars: List[Dict[str, Any]] = []
-    for source in list_sources():
-        calendars.append({
-            **source.model_dump(include=fields),
-            "feed_url": source.feed_url,
-            "events": json.loads(source.events_json or "[]"),
-        })
-    return JSONResponse({"calendars": calendars}, headers={
+    return JSONResponse(transfer.export(), headers={
         "Content-Disposition": f'attachment; filename="xcalbridge-{date.today().isoformat()}.json"',
     })
+
+
+@router.get("/import")
+def import_dialog(request: Request) -> Response:
+    return render(request, "dialogs/import.html")
+
+
+@router.post("/import")
+def import_calendars(file: UploadFile = File(...)) -> Dict[str, str]:
+    added, skipped, moved = transfer.import_calendars(read_upload(file))
+    parts = [f"{added} calendar{'' if added == 1 else 's'} added"]
+    if skipped:
+        parts.append(f"{skipped} already here")
+    if moved:
+        parts.append(f"{moved} got a new feed address, because the old one is in use")
+    return done(". ".join(parts))
 
 
 @router.get("/{tab}")
@@ -80,7 +87,8 @@ def settings_page(request: Request, tab: str) -> Response:
         durations=with_current(
             EVENT_DURATION_OPTIONS, int(settings["default_event_duration_minutes"]), "minutes"),
         common_zones=_COMMON_ZONES, zones=sorted(available_timezones()),
-        ollama_error=ai.last_error, session=request.state.session,
+        ollama_error=ai.last_error, session=request.state.session, provider=sso.get_provider(),
+        sso_result=request.query_params.get("sso", ""),
     )
 
 
@@ -164,9 +172,9 @@ def _me(request: Request) -> accounts.User:
 @router.get("/account/{form}")
 def account_dialog(request: Request, form: str) -> Response:
     _me(request)
-    if form not in ("profile", "password", "delete"):
+    if form not in ("profile", "password", "avatar", "sso", "delete"):
         raise HTTPException(404, "There is no such page.")
-    return render(request, f"dialogs/{form}.html")
+    return render(request, f"dialogs/{form}.html", provider=sso.get_provider())
 
 
 @router.post("/account/profile")
@@ -177,7 +185,7 @@ def save_profile(
     email: str = Form(""),
     current_password: str = Form(""),
 ) -> Dict[str, str]:
-    accounts.update_profile(_me(request).id, name, username, email, current_password,
+    accounts.update_profile(_me(request), name, username, email, current_password,
                             request.state.session.token_hash)
     return done("Profile saved")
 
@@ -196,8 +204,40 @@ def save_password(
 
 
 @router.post("/account/delete")
-def delete_account(request: Request, current_password: str = Form("")) -> Response:
-    accounts.delete_own_account(_me(request).id, current_password)
+def delete_account(
+    request: Request, current_password: str = Form(""), typed_username: str = Form("")
+) -> Response:
+    accounts.delete_own_account(_me(request), current_password, typed_username)
     response = JSONResponse(done(goto="/sign-in"))
     response.delete_cookie(COOKIE, path="/")
     return response
+
+
+@router.post("/account/avatar")
+def save_avatar(request: Request, picture: UploadFile = File(...)) -> Dict[str, str]:
+    avatars.save(_me(request).id, picture.file.read(avatars.MAX_BYTES + 1))
+    return done("Picture saved")
+
+
+@router.delete("/account/avatar")
+def remove_avatar(request: Request) -> Dict[str, str]:
+    avatars.remove(_me(request).id)
+    return done("Picture removed")
+
+
+@router.post("/account/sso")
+def connect_sso(request: Request, current_password: str = Form("")) -> Response:
+    """Send the person to the provider. The account is connected when they come back."""
+    me, provider = _me(request), sso.active_provider()
+    if not provider:
+        raise UserError("Single sign-on is off.")
+    if me.connected:
+        raise UserError("This account is already connected.")
+    accounts.confirm_password(me, current_password, client_address(request))
+    return set_attempt(request, provider, link_session=request.state.session.token_hash)
+
+
+@router.delete("/account/sso")
+def disconnect_sso(request: Request) -> Dict[str, str]:
+    accounts.disconnect_sso(_me(request).id)
+    return done("Single sign-on disconnected")

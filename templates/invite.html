@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Create your account{% endblock %}
+{% block content %}
+<form class="card" action="/invite/{{ token }}" method="post" data-save novalidate>
+    <h1>Create your account</h1>
+    <p>You were invited to look after the calendars in this app.</p>
+    {{ ui.field("name", "Name", autocomplete="name", extra="autofocus") }}
+    {{ ui.field("username", "Username", autocomplete="username", required=True, hint="You sign in with it.", extra='autocapitalize="none" spellcheck="false"') }}
+    {{ ui.field("password", "Password", type="password", autocomplete="new-password", required=True, hint="At least %d characters."|format(min_password)) }}
+    {{ ui.field("confirm_password", "Password again", type="password", autocomplete="new-password", required=True) }}
+    <p class="form-error" role="alert" hidden></p>
+    <button type="submit">Create account</button>
+</form>
+{% endblock %}

@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from config import VERSION, ensure_dirs
 from database import connect, init_db
 from routes import admin, api, auth, feeds, preferences, ui
-from services import logs
+from services import accounts, logs
 from services.access import BodyLimit, access_middleware
 from services.errors import UserError
 from services.scheduler import start_scheduler, stop_scheduler
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting xCalBridge %s", VERSION)
     ensure_dirs()
     init_db()
+    accounts.announce_setup_code()
     start_scheduler()
     logger.info("Application ready")
     yield
@@ -82,7 +83,7 @@ def favicon() -> Response:
 
 @app.exception_handler(UserError)
 async def explain_mistake(request: Request, exc: UserError) -> Response:
-    return JSONResponse({"detail": str(exc), "field": exc.field}, status_code=400)
+    return JSONResponse({"detail": str(exc), "field": exc.field}, status_code=exc.status)
 
 
 @app.exception_handler(RequestValidationError)
@@ -111,4 +112,4 @@ if __name__ == "__main__":
     import uvicorn
     from config import HOST, PORT
 
-    uvicorn.run("main:app", host=HOST, port=PORT, reload=True)
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=True, proxy_headers=False)

@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import ipaddress
+import os
+import re
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from unittest import mock
 
+from fastapi import Request
 from fastapi.testclient import TestClient
+from PIL import Image
 
 # First, because it points the app at a temporary folder
 from tests.base import PASSWORD, AppTest
 
+import config
 import main
-from database import connect
-from services import accounts
+from database import connect, update_settings
+from services import accounts, logs
+from services.access import client_address
 
 FEED = "/feeds/billy_soccer_spring_27.ics"
 
@@ -31,9 +44,87 @@ class NewInstallTests(AppTest):
         self.create_admin()
         other = TestClient(main.app)
         answer = self.send("POST", "/setup", other, data={
-            "username": "mallory", "password": PASSWORD, "confirm_password": PASSWORD})
+            "setup_code": accounts._setup_code, "username": "mallory", "password": PASSWORD, "confirm_password": PASSWORD})
         self.assertEqual(answer.status_code, 400)
         self.assertEqual(len(accounts.list_users()), 1)
+
+
+class SetupCodeTests(AppTest):
+    """The same on new installs and on ones that predate accounts."""
+
+    def claim(self, code):
+        return self.send("POST", "/setup", TestClient(main.app), data={
+            "setup_code": code, "username": "robin", "password": PASSWORD, "confirm_password": PASSWORD})
+
+    def announced(self):
+        with contextlib.redirect_stderr(io.StringIO()) as printed:
+            accounts.announce_setup_code()
+        return re.findall(r"\b[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}\b", printed.getvalue())
+
+    def test_an_admin_needs_the_code_from_the_log(self):
+        for setup_required in ("0", "1"):
+            update_settings({"setup_required": setup_required})
+            [code] = self.announced()
+            for guess in ("", "AAAA-AAAA-AAAA", "é"):
+                answer = self.claim(guess)
+                self.assertEqual((answer.status_code, answer.json()["field"]), (400, "setup_code"))
+            self.assertEqual(accounts.list_users(), [])
+        self.assertNotIn(code, str(logs.recent()))
+        self.assertNotIn(code, self.client.get("/setup").text)
+        self.assertEqual(self.claim(code.lower().replace("-", " ")).status_code, 200)
+
+    def test_a_code_ends_with_a_restart_and_with_the_first_admin(self):
+        [old], [code] = self.announced(), self.announced()
+        self.assertEqual(self.claim(old).status_code, 400)
+        self.assertEqual(self.claim(code).status_code, 200)
+        self.assertEqual(self.claim(code).status_code, 400)
+        self.assertEqual(self.announced(), [])
+        self.assertEqual(self.claim("").status_code, 400)
+        self.assertEqual(len(accounts.list_users()), 1)
+
+
+class ProxyTests(AppTest):
+    def address(self, peer, *forwarded, trusted=("172.18.0.0/16", "::1/128")):
+        request = Request({"type": "http", "client": (peer, 1), "headers": [
+            (b"x-forwarded-for", value.encode()) for value in forwarded]})
+        with mock.patch("config.TRUSTED_PROXIES", [ipaddress.ip_network(text) for text in trusted]):
+            return client_address(request)
+
+    def test_only_a_trusted_proxy_is_believed(self):
+        self.assertEqual(self.address("203.0.113.9", "198.51.100.1"), "203.0.113.9")
+        self.assertEqual(self.address("172.18.0.2", "198.51.100.1", trusted=()), "172.18.0.2")
+        self.assertEqual(self.address("172.18.0.2", "198.51.100.1"), "198.51.100.1")
+        self.assertEqual(self.address("::ffff:172.18.0.2", "198.51.100.1"), "198.51.100.1")
+        # What the visitor made up comes first, and is not used
+        self.assertEqual(self.address("172.18.0.2", "10.1.1.1, 198.51.100.1, 172.18.0.3"), "198.51.100.1")
+        self.assertEqual(self.address("172.18.0.2", "10.1.1.1", "198.51.100.1"), "198.51.100.1")
+        self.assertEqual(self.address("172.18.0.2", "nonsense"), "172.18.0.2")
+        self.assertEqual(self.address("172.18.0.2"), "172.18.0.2")
+
+    def test_the_setting(self):
+        self.assertEqual(config.TRUSTED_PROXIES, [])
+        with mock.patch.dict(os.environ, TRUSTED_PROXIES="172.18.0.2, 10.0.0.0/8"):
+            self.assertEqual([str(n) for n in config._networks_env("TRUSTED_PROXIES")], ["172.18.0.2/32", "10.0.0.0/8"])
+        with mock.patch.dict(os.environ, TRUSTED_PROXIES="proxy"), self.assertRaisesRegex(SystemExit, "TRUSTED_PROXIES"):
+            config._networks_env("TRUSTED_PROXIES")
+
+    def test_a_flood_through_the_proxy_stops_only_whoever_sends_it(self):
+        self.create_admin()
+
+        def attempt(username, password, address):
+            proxy = TestClient(main.app, client=("172.18.0.2", 1))
+            return proxy.post("/sign-in", data={"username": username, "password": password},
+                              headers={"X-Forwarded-For": address})
+
+        with mock.patch("config.TRUSTED_PROXIES", [ipaddress.ip_network("172.18.0.0/16")]), \
+                mock.patch("services.accounts._matches", side_effect=lambda hashed, password: password == PASSWORD):
+            for number in range(100):
+                attempt(f"user{number}", "wrong", "198.51.100.1")
+            self.assertIn("Too many", attempt("robin", PASSWORD, "198.51.100.1").text)
+            self.assertEqual(attempt("robin", PASSWORD, "198.51.100.2").status_code, 200)
+            for _ in range(10):
+                attempt("robin", "wrong", "198.51.100.3")
+            self.assertIn("Too many", attempt("robin", PASSWORD, "198.51.100.3").text)
 
 
 class ExistingInstallTests(AppTest):
@@ -129,6 +220,108 @@ class SignInTests(AppTest):
             self.attempt("Robin", "wrong")
         self.assertIn("Too many", self.attempt("robin", PASSWORD).json()["detail"])
         self.assertEqual(self.client.get("/api/sources").status_code, 200)
+
+    def together(self, password, number=80):
+        """Send many sign-ins at once. Returns the answers and how many passwords were really checked."""
+        checked = []
+        real = accounts._matches
+
+        def slow(hashed, given):
+            checked.append(given)
+            time.sleep(.02)
+            return real(hashed, given)
+
+        def attempt(_):
+            try:
+                return accounts.authenticate("robin", password, "198.51.100.1").username
+            except accounts.AccountError as exc:
+                return str(exc)
+
+        with mock.patch("services.accounts._matches", side_effect=slow), ThreadPoolExecutor(number) as pool:
+            answers = list(pool.map(attempt, range(number)))
+        return answers, len(checked)
+
+    def test_guesses_sent_together_are_limited_too(self):
+        answers, checked = self.together("wrong")
+        self.assertEqual(checked, 10)
+        self.assertEqual(sum("Too many" in answer for answer in answers), 70)
+
+    def test_a_script_may_sign_in_many_times_at_once(self):
+        answers, checked = self.together(PASSWORD, 20)
+        self.assertEqual(set(answers), {"robin"})
+        self.assertEqual(checked, 20)
+        self.assertEqual((accounts._failures, accounts._checking, accounts._present), ({}, {}, 0))
+
+    def test_a_correct_sign_in_does_not_hand_out_new_guesses(self):
+        for _ in range(9):
+            self.attempt("robin", "wrong")
+        self.assertEqual(self.attempt("robin", PASSWORD).status_code, 200)
+        self.attempt("robin", "wrong")
+        self.assertEqual(self.attempt("robin", PASSWORD).status_code, 429)
+
+    def test_junk_neither_resets_nor_fills_the_counters(self):
+        def guess(username, password, address):
+            try:
+                return accounts.authenticate(username, password, address).username
+            except accounts.AccountError as exc:
+                return type(exc).__name__
+
+        with mock.patch("services.accounts._matches", side_effect=lambda hashed, given: given == PASSWORD):
+            for _ in range(10):
+                guess("robin", "wrong", "198.51.100.1")
+            for number in range(6000):
+                guess(f"junk{number}", "wrong", f"100.64.{number // 250}.{number % 250}")
+            self.assertEqual(guess("robin", PASSWORD, "198.51.100.1"), "TooManyAttempts")
+            self.assertEqual(guess("robin", PASSWORD, "203.0.113.9"), "robin")
+
+    def test_only_a_few_passwords_are_hashed_at_once(self):
+        """Every way to have a password hashed shares three places and a short queue."""
+        running, most = [], []
+        gate = threading.Event()
+
+        def slow(*_):
+            running.append(1)
+            most.append(len(running))
+            gate.wait(20)
+            running.pop()
+            return True
+
+        def outcome(work):
+            try:
+                work()
+                return 200
+            except accounts.AccountError as exc:
+                return exc.status
+
+        ways = [lambda n=n: accounts.authenticate(f"junk{n}", "wrong", f"198.51.100.{n}") for n in range(20)]
+        ways += [lambda n=n: accounts._confirm_password(1, "wrong") for n in range(20)]
+        ways += [lambda n=n: accounts.create_user("", f"new{n}", "", PASSWORD) for n in range(20)]
+        ways += [lambda n=n: accounts.reset_password("nobody", PASSWORD) for n in range(20)]
+        hasher = mock.Mock(hash=mock.Mock(side_effect=lambda _: slow() and "x"), verify=mock.Mock(side_effect=slow))
+        with mock.patch("services.accounts._hasher", hasher), ThreadPoolExecutor(80) as pool:
+            work = [pool.submit(outcome, way) for way in ways]
+            deadline = time.monotonic() + 10
+            while sum(job.done() for job in work) < 80 - 23 and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual([job.result() for job in work if job.done()], [429] * (80 - 23))
+            # The rest of the app answers meanwhile, and says so to browsers, scripts and first setup
+            self.assertEqual(self.client.get("/healthz").status_code, 200)
+            self.assertEqual(self.attempt("robin", PASSWORD).status_code, 429)
+            script = TestClient(main.app)
+            self.assertEqual(script.get("/api/sources", auth=("robin", PASSWORD)).status_code, 429)
+            self.assertEqual(self.send("POST", "/admin/users", data={"username": "alex", "password": PASSWORD}).status_code, 429)
+            with mock.patch("services.accounts.any_users", return_value=False), \
+                    mock.patch("services.accounts._setup_code", "AAAA"):
+                self.assertEqual(self.send("POST", "/setup", TestClient(main.app), data={
+                    "setup_code": "AAAA", "username": "x", "password": PASSWORD, "confirm_password": PASSWORD}).status_code, 429)
+            gate.set()
+        self.assertEqual(max(most), 3)
+        self.assertEqual(accounts._present, 0)
+        self.assertEqual(self.attempt("robin", PASSWORD).status_code, 200)
+
+    def test_one_home_with_ipv6_counts_as_one(self):
+        self.assertEqual(accounts._keys("a", "2001:db8::1"), accounts._keys("a", "2001:db8::ffff"))
+        self.assertNotEqual(accounts._keys("a", "2001:db8::1"), accounts._keys("a", "2001:db8:0:1::1"))
 
     def test_cookie(self):
         answer = self.attempt("robin", PASSWORD)
@@ -230,6 +423,119 @@ class PeopleTests(AppTest):
         self.signed_in("sam", "a new long password")
         with self.assertRaises(accounts.AccountError):
             accounts.reset_password("nobody", "a new long password")
+
+
+class InviteTests(AppTest):
+    def setUp(self):
+        super().setUp()
+        self.create_admin()
+
+    def invite(self, **data):
+        answer = self.send("POST", "/admin/invites", data={"note": "Sam", **data})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        return answer.json()["link"]["path"]
+
+    def accept(self, path, username="sam", client=None):
+        return self.send("POST", path, client or TestClient(main.app), data={
+            "username": username, "password": PASSWORD, "confirm_password": PASSWORD})
+
+    def test_works_once(self):
+        path = self.invite()
+        self.assertIn("Sam", self.client.get("/admin/users").text)
+        with connect() as conn:
+            self.assertNotIn(path.rsplit("/")[-1], str([tuple(row) for row in conn.execute("SELECT * FROM invites")]))
+        sam = TestClient(main.app)
+        self.assertIn("Create your account", sam.get(path).text)
+        self.assertEqual(self.accept(path, "ROBIN").json()["field"], "username")
+        self.assertEqual(self.accept(path, client=sam).status_code, 200)
+        self.assertEqual(sam.get("/api/sources").status_code, 200)
+        self.assertFalse(accounts.get_user(2).is_admin)
+        self.assertEqual(TestClient(main.app).get(path).status_code, 404)
+        self.assertEqual(self.accept(path, "alex").status_code, 400)
+        self.assertEqual(len(accounts.list_users()), 2)
+
+    def test_two_people_at_once(self):
+        token = self.invite().rsplit("/")[-1]
+
+        def take(number):
+            try:
+                return accounts.create_user("", f"user{number}", "", PASSWORD, invite=token)
+            except accounts.AccountError:
+                return None
+
+        with ThreadPoolExecutor(8) as pool:
+            self.assertEqual(sum(bool(user) for user in pool.map(take, range(8))), 1)
+
+    def test_expires_and_can_be_revoked(self):
+        first, second, third = self.invite(), self.invite(is_admin="true"), self.invite()
+        with connect() as conn:
+            ends = conn.execute("SELECT expires_at FROM invites WHERE id = 1").fetchone()[0]
+            days = datetime.fromisoformat(ends) - datetime.now(timezone.utc)
+            self.assertAlmostEqual(days.total_seconds(), 7 * 24 * 3600, delta=60)
+            conn.execute("UPDATE invites SET expires_at = '2020-01-01T00:00:00+00:00' WHERE id = 1")
+        self.assertEqual(self.accept(first).status_code, 400)
+        self.assertEqual(self.send("DELETE", "/admin/invites/3").status_code, 200)
+        self.assertEqual(self.accept(third).status_code, 400)
+        self.assertEqual(self.accept(second).status_code, 200)
+        self.assertTrue(accounts.get_user(2).is_admin)
+
+    def test_ends_with_the_admin_who_made_it(self):
+        self.accept(self.invite(is_admin="true"))
+        sam = self.signed_in("sam")
+        path = self.send("POST", "/admin/invites", sam, data={}).json()["link"]["path"]
+        self.send("POST", "/admin/users/2", data={"username": "sam"})
+        self.assertEqual(self.accept(path, "alex").status_code, 400)
+
+    def test_only_admins_invite(self):
+        sam = TestClient(main.app)
+        self.accept(self.invite(), client=sam)
+        self.assertEqual(self.send("POST", "/admin/invites", sam, data={}).status_code, 403)
+        self.assertEqual(self.send("DELETE", "/admin/invites/1", sam).status_code, 403)
+
+
+class AvatarTests(AppTest):
+    def setUp(self):
+        super().setUp()
+        self.create_admin()
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+
+    def picture(self, kind="PNG", size=(900, 300), **options):
+        buffer = io.BytesIO()
+        Image.new("RGB", size, "red").save(buffer, kind, **options)
+        return buffer.getvalue()
+
+    def upload(self, data, client=None):
+        return self.send("POST", "/settings/account/avatar", client, files={"picture": ("a.png", data)})
+
+    def test_is_drawn_again_and_shown(self):
+        exif = Image.Exif()
+        exif[0x010E] = "a private note"
+        for kind in ("PNG", "JPEG", "WEBP"):
+            self.assertEqual(self.upload(self.picture(kind, exif=exif)).status_code, 200, kind)
+            stored = self.client.get("/avatar/1")
+            self.assertEqual(stored.headers["content-type"], "image/jpeg")
+            self.assertNotIn(b"private note", stored.content)
+            with Image.open(io.BytesIO(stored.content)) as image:
+                self.assertEqual((image.format, image.size), ("JPEG", (256, 256)))
+        self.assertIn("/avatar/1?v=", self.client.get("/settings/account").text)
+        self.assertIn("/avatar/1?v=", self.client.get("/admin/users").text)
+        self.assertEqual(self.send("DELETE", "/settings/account/avatar").status_code, 200)
+        self.assertEqual(self.client.get("/avatar/1").status_code, 404)
+
+    def test_other_files_are_refused(self):
+        gif = self.picture("GIF")
+        for data in (b"", b"<svg xmlns='http://www.w3.org/2000/svg'/>", gif, self.picture()[:60],
+                     self.picture(size=(6001, 1)), b"x" * (8 * 1024 * 1024 + 1)):
+            self.assertEqual(self.upload(data).status_code, 400, data[:20])
+
+    def test_who_sees_it(self):
+        sam = self.signed_in("sam")
+        self.upload(self.picture())
+        self.upload(self.picture(), sam)
+        self.assertEqual(sam.get("/avatar/2").status_code, 200)
+        self.assertEqual(sam.get("/avatar/1").status_code, 404)
+        self.assertEqual(self.client.get("/avatar/2").status_code, 200)
+        self.assertEqual(TestClient(main.app).get("/avatar/1", headers={"X-Requested-With": "fetch"}).status_code, 401)
 
 
 if __name__ == "__main__":

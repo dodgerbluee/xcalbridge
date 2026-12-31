@@ -1,14 +1,44 @@
 {% extends "settings/layout.html" %}
 {% import "macros.html" as ui %}
 {% block tab %}
+{% set problems = {
+    "failed": "Single sign-on was not connected. Try again. An admin can find the reason in the log.",
+    "used": "That sign-in is already connected to another account.",
+} %}
+{% if sso_result in problems %}<p class="problem" role="alert">{{ problems[sso_result] }}</p>{% endif %}
+{% if sso_result == "connected" %}<p class="problem good" role="status">Single sign-on is connected.</p>{% endif %}
 <section class="rows">
     {% if user %}
-    {% call ui.row("Profile", user.name ~ " · " ~ user.username ~ (" · " ~ user.email if user.email else "")) %}
-    <button type="button" class="ghost" id="edit-profile" data-dialog="/settings/account/profile">Edit profile</button>
-    {% endcall %}
+    <div class="row">
+        {{ ui.avatar(user, "large") }}
+        <div class="row-text">
+            <h3>Profile</h3>
+            <p>{{ user.name }} · {{ user.username }}{% if user.email %} · {{ user.email }}{% endif %}</p>
+        </div>
+        <div class="row-control">
+            <button type="button" class="ghost" id="edit-avatar" data-dialog="/settings/account/avatar">Change picture</button>
+            <button type="button" class="ghost" id="edit-profile" data-dialog="/settings/account/profile">Edit profile</button>
+        </div>
+    </div>
+    {% if user.has_password %}
     {% call ui.row("Password", "Changing it signs out your other devices.") %}
     <button type="button" class="ghost" id="change-password" data-dialog="/settings/account/password">Change password</button>
     {% endcall %}
+    {% else %}
+    {% call ui.row("Password", "You sign in with single sign-on and have no password. An admin can set one for you.") %}{% endcall %}
+    {% endif %}
+    {% if user.connected %}
+    {% call ui.row("Single sign-on", "You can also sign in with " ~ (provider.name if provider else "your provider, once an admin turns it on again") ~ "." if user.has_password else "It is your only way in. Ask an admin to set a password before you disconnect it.", badge="Connected", good=True) %}
+    {% if user.has_password %}
+    <button type="button" class="ghost danger-text" id="sso-link" data-confirm="Disconnect single sign-on?" data-confirm-text="From then on, you sign in with your password."
+            data-confirm-action="Disconnect" data-url="/settings/account/sso">Disconnect</button>
+    {% endif %}
+    {% endcall %}
+    {% elif provider and provider.enabled %}
+    {% call ui.row("Single sign-on", "Sign in with " ~ provider.name ~ " as well as your password.", badge="Not connected") %}
+    <button type="button" class="ghost" id="sso-link" data-dialog="/settings/account/sso">Connect</button>
+    {% endcall %}
+    {% endif %}
     {% call ui.row("This device", "Signed in until " ~ session.ends_at|when ~ ", or longer while you use the app.") %}
     <button type="button" class="ghost" data-post="/sign-out">Sign out</button>
     {% endcall %}

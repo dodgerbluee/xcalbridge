@@ -1,22 +1,38 @@
 {% extends "admin/layout.html" %}
+{% import "macros.html" as ui %}
 {% block tab %}
 <div class="page-head">
     <h2>Users</h2>
-    <button type="button" id="add-user" data-dialog="/admin/users/new">{{ icon("plus") }}Add user</button>
+    <div class="row-control">
+        <button type="button" class="ghost" id="add-invite" data-dialog="/admin/invites/new">Invite</button>
+        <button type="button" id="add-user" data-dialog="/admin/users/new">{{ icon("plus") }}Add user</button>
+    </div>
 </div>
 <ul class="list">
     {% for person in people %}
     <li><button type="button" class="person" id="user-{{ person.id }}" data-dialog="/admin/users/{{ person.id }}/edit">
-        <span class="avatar" aria-hidden="true">{{ person.initial }}</span>
+        {{ ui.avatar(person) }}
         <span class="row-text">
             <strong>{{ person.name }}</strong>
             <small>{{ person.username }} · Last sign-in {{ person.last_sign_in|when }}</small>
         </span>
         <span class="badges">
             {% if person.is_admin %}<span class="badge">Instance admin</span>{% endif %}
+            {% if person.connected %}<span class="badge">SSO</span>{% endif %}
             {% if person.disabled %}<span class="badge bad">Disabled</span>{% endif %}
         </span>
     </button></li>
     {% endfor %}
 </ul>
+{% if invites %}
+<h2 class="section">Open invites</h2>
+<section class="rows">
+    {% for invite in invites %}
+    {% call ui.row(invite.note or "No note", "Works once, until " ~ invite.expires_at|when, badge="Instance admin" if invite.is_admin else "") %}
+    <button type="button" class="ghost danger-text" id="invite-{{ invite.id }}" data-confirm="Revoke this invite?" data-confirm-text="The link stops working. You can make a new one."
+            data-confirm-action="Revoke invite" data-url="/admin/invites/{{ invite.id }}">Revoke</button>
+    {% endcall %}
+    {% endfor %}
+</section>
+{% endif %}
 {% endblock %}

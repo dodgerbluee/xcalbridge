@@ -1,7 +1,9 @@
 """Application configuration and path constants."""
 
+import ipaddress
 import os
 from pathlib import Path
+from typing import List, Union
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -15,6 +17,16 @@ def _int_env(name: str, default: int, low: int, high: int) -> int:
     if not low <= value <= high:
         raise SystemExit(f"{name} must be a whole number from {low} to {high}, not {raw!r}.")
     return value
+
+
+def _networks_env(name: str) -> List[Union[ipaddress.IPv4Network, ipaddress.IPv6Network]]:
+    networks = []
+    for part in os.getenv(name, "").replace(",", " ").split():
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise SystemExit(f"{name} must list addresses such as 172.18.0.2 or 172.18.0.0/16, not {part!r}.") from None
+    return networks
 
 
 # Base data directory — /data in Docker, ./data locally
@@ -31,6 +43,9 @@ SYNC_INTERVAL_HOURS = _int_env("SYNC_INTERVAL_HOURS", 3, 1, 8760)
 # Used by `python main.py`. The container always listens on 0.0.0.0:8080.
 HOST = os.getenv("HOST") or "0.0.0.0"
 PORT = _int_env("PORT", 8080, 1, 65535)
+
+# Reverse proxies whose X-Forwarded-For header is believed. Nobody's, unless it is set.
+TRUSTED_PROXIES = _networks_env("TRUSTED_PROXIES")
 
 # Release number, set by the image build
 VERSION = os.getenv("APP_VERSION") or "dev"

@@ -129,6 +129,8 @@ async function openDialog(url, opener) {
         const dialog = show(document.importNode(content, true), opener);
         const calendar = $('[data-calendar]', dialog);
         if (calendar) setUpCalendar(calendar);
+        const crop = $('[data-crop]', dialog);
+        if (crop) setUpCrop(crop);
         dialog.start = values(dialog);
     } catch (error) {
         toast(error.message, true);
@@ -237,6 +239,8 @@ async function save(form) {
     const calendar = $('[data-calendar]', form);
     if (calendar) collectEvents(calendar);
     const body = new FormData(form);
+    const crop = $('[data-crop]', form);
+    if (crop) body.set('picture', await cropped(crop), 'picture.jpg');
     const dialog = form.closest('dialog');
     const area = dialog || form;
     const submit = $('[type="submit"]', form);
@@ -255,6 +259,22 @@ async function save(form) {
         shut(dialog);
     }
     await finish(result, dialog?.openerId);
+    if (result.link) showLink(result.link, dialog?.openerId);
+}
+
+function showLink({ path, title, text }, openerId) {
+    const address = new URL(path, location.href).href;
+    const close = make('button', { type: 'button', className: 'ghost', textContent: 'Done' });
+    close.dataset.close = '';
+    const button = make('button', { type: 'button', textContent: 'Copy link' });
+    button.dataset.copy = address;
+    button.dataset.copied = 'Link copied';
+    const card = make('article', { className: 'dialog compact' },
+        make('header', {}, make('h2', { id: 'link-title', textContent: title })),
+        make('div', { className: 'dialog-body' }, make('p', { textContent: text }), make('code', { id: 'new-link', textContent: address })),
+        make('footer', {}, make('div', { className: 'dialog-actions' }, close, button)));
+    show(card, document.getElementById(openerId));
+    button.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -410,7 +430,80 @@ async function testOllama(button) {
     }
 }
 
-async function copy(text) {
+async function testForm(button) {
+    const form = button.form, result = $('.test-result', form);
+    clearErrors(form);
+    result.textContent = '';
+    const problem = firstProblem(form);
+    if (problem) {
+        showError(form, problem[1], problem[0].name);
+        return;
+    }
+    const body = new FormData(form);
+    const restore = busy(form.closest('dialog'), button, 'Testing…');
+    let message, field, good = false;
+    try {
+        message = (await (await send(button.dataset.testForm, { body })).json()).toast;
+        good = true;
+    } catch (error) {
+        ({ message, field } = error);
+    }
+    restore();
+    button.focus();
+    if (field) showError(form, message, field);
+    else result.textContent = message;
+    result.classList.toggle('error-text', !good);
+}
+
+// ---------------------------------------------------------------------------
+// Cropping a picture
+// ---------------------------------------------------------------------------
+
+function setUpCrop(box) {
+    const input = $('[name="picture"]', box.closest('form'));
+    const canvas = $('canvas', box);
+    const zoom = $('[data-crop-zoom]', box), x = $('[data-crop-x]', box), y = $('[data-crop-y]', box);
+    let image;
+    const side = () => Math.min(image.width, image.height) / zoom.value;
+    const draw = () => {
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, (image.width - side()) * x.value, (image.height - side()) * y.value, side(), side(),
+            0, 0, canvas.width, canvas.height);
+    };
+    input.addEventListener('change', async () => {
+        clearErrors(input.form);
+        box.hidden = true;
+        image = undefined;
+        if (!input.files[0]) return;
+        try {
+            image = await createImageBitmap(input.files[0]);
+        } catch {
+            input.value = '';
+            showError(input.form, 'Choose a PNG, JPEG or WebP picture.', 'picture');
+            return;
+        }
+        zoom.value = 1;
+        x.value = y.value = .5;
+        box.hidden = false;
+        draw();
+    });
+    [zoom, x, y].forEach(control => control.addEventListener('input', draw));
+    canvas.addEventListener('pointerdown', event => canvas.setPointerCapture(event.pointerId));
+    canvas.addEventListener('pointermove', event => {
+        if (!canvas.hasPointerCapture(event.pointerId)) return;
+        const scale = side() / canvas.clientWidth;
+        const move = (control, moved, spare) => { if (spare > 0) control.value -= moved * scale / spare; };
+        move(x, event.movementX, image.width - side());
+        move(y, event.movementY, image.height - side());
+        draw();
+    });
+}
+
+const cropped = box => new Promise(resolve => { $('canvas', box).toBlob(resolve, 'image/jpeg', .9); });
+
+async function copy(text, done = 'Feed address copied') {
     const address = new URL(text, location.href).href;
     try {
         await navigator.clipboard.writeText(address);
@@ -428,7 +521,7 @@ async function copy(text) {
             return;
         }
     }
-    toast('Feed address copied');
+    toast(done);
 }
 
 let logTimer;
@@ -534,7 +627,12 @@ document.addEventListener('click', async event => {
             button.disabled = false;
             toast(error.message, true);
         }
-    } else if (data.copy) copy(data.copy);
+    } else if (data.copy) {
+        await copy(data.copy, data.copied);
+        // A dialog covers the toast
+        if (button.closest('dialog')) button.textContent = 'Copied';
+    }
+    else if (data.testForm) testForm(button);
     else if ('testOllama' in data) testOllama(button);
     else if ('themeToggle' in data) {
         window.theme.set(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -556,6 +654,11 @@ document.addEventListener('submit', event => {
 document.addEventListener('change', event => {
     if (event.target.dataset.option) saveOption(event.target);
     if ('themeChoice' in event.target.dataset) window.theme.set(event.target.value);
+});
+
+document.addEventListener('input', event => {
+    const shown = event.target.name === 'app_url' && $('[data-callback]', event.target.form);
+    if (shown) shown.textContent = event.target.value.trim().replace(/\/+$/, '') + shown.dataset.callback;
 });
 
 document.addEventListener('keydown', event => {

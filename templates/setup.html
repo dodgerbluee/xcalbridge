@@ -6,7 +6,8 @@
     <h1>Create the admin account</h1>
     <p>From then on, this app asks people to sign in. You can add more people under Admin.</p>
     <p>Calendar feeds stay open, so calendar apps keep working.{% if not setup_required %} Scripts that use <code>/api</code> need this username and password from then on, sent as HTTP Basic sign-in.{% endif %}</p>
-    {{ ui.field("name", "Name", autocomplete="name", extra="autofocus") }}
+    {{ ui.field("setup_code", "Setup code", required=True, hint="It is in the app's log, which only whoever runs the server can read: docker logs xcalbridge", extra='autofocus autocapitalize="characters" spellcheck="false"') }}
+    {{ ui.field("name", "Name", autocomplete="name") }}
     {{ ui.field("username", "Username", autocomplete="username", required=True, extra='autocapitalize="none" spellcheck="false"') }}
     {{ ui.field("password", "Password", type="password", autocomplete="new-password", required=True, hint="At least %d characters."|format(min_password)) }}
     {{ ui.field("confirm_password", "Password again", type="password", autocomplete="new-password", required=True) }}

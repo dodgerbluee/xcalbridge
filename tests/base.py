@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 import main
 from config import DATA_DIR
 from database import get_source, update_settings
-from services import accounts, sync
+from services import accounts, sso, sync
 
 PASSWORD = "correct horse battery"
 CSV = b"Date,Time,Opponent,Location\n03/05/2027,18:00,Lions,Memorial Stadium\n03/12/2027,10:00,Bears,Memorial Stadium\n"
@@ -28,6 +28,7 @@ class AppTest(unittest.TestCase):
             shutil.rmtree(child) if child.is_dir() else child.unlink()
         accounts._secret = b""
         accounts._failures.clear()
+        sso._found.clear()
         self.data = DATA_DIR
         client = TestClient(main.app)
         client.__enter__()
@@ -60,7 +61,7 @@ class AppTest(unittest.TestCase):
 
     def create_admin(self) -> None:
         answer = self.send("POST", "/setup", data={
-            "username": "robin", "name": "Robin", "password": PASSWORD, "confirm_password": PASSWORD})
+            "setup_code": accounts._setup_code, "username": "robin", "name": "Robin", "password": PASSWORD, "confirm_password": PASSWORD})
         self.assertEqual(answer.status_code, 200, answer.text)
 
     def signed_in(self, username: str, password: str = PASSWORD) -> TestClient:
