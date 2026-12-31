@@ -1,7 +1,7 @@
 fastapi==0.170.8
 starlette==1.11.2
 uvicorn[standard]==0.58.0
-pandas==2.2.3
+pandas==3.1.2
 openpyxl==3.1.5
 ics==0.7.3
 tatsu>=4.2,<5.8
