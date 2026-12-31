@@ -1,79 +1,70 @@
-/* Every colour in the app. Components use these names, never raw values. */
+/* Every colour in the app. Components use these names, never raw values.
+   The colours, accents and font are the ones Trajectory uses. */
+@font-face { font-family: "Figtree Variable"; font-weight: 300 900; font-display: swap; src: url("fonts/figtree-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+D, U+20, U+A0, U+100-113, U+116-127, U+12A-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151, U+154-161, U+164-165, U+16A-17E, U+1CD-1CE, U+218-21B, U+237, U+2C7, U+2DD, U+300-301, U+303-304, U+308, U+1E80-1E85, U+1E9E, U+1EF2-1EF3, U+2020, U+20B9; }
+@font-face { font-family: "Figtree Variable"; font-weight: 300 900; font-display: swap; src: url("fonts/figtree-latin-wght-normal.woff2") format("woff2"); unicode-range: U+D, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+
 :root, [data-theme="light"] {
-    --surface: #f6f2ff;
-    --surface-raised: #ffffff;
-    --surface-sunken: #ece4fd;
-    --text: #1f1147;
-    --text-muted: #5d5380;
-    --accent: #6a2be0;
-    --accent-hover: #5320b8;
-    --on-accent: #ffffff;
-    --good: #0b6448;
-    --good-surface: #c9f5e0;
-    --danger: #b3261e;
-    --danger-hover: #8f1d17;
-    --danger-surface: #fce4e2;
+    --font: "Figtree Variable", system-ui, -apple-system, sans-serif;
+    --surface: #ffffff;
+    --surface-raised: #f6f6f5;
+    --surface-sunken: #ebebe9;
+    --surface-float: #ffffff;
+    --text: #1a1c1f;
+    --text-muted: #5d6167;
+    --good: #0a7050;
+    --good-surface: #e0f2ea;
+    --danger: #b02323;
+    --danger-surface: #fee2e2;
+    --danger-solid: #c62828;
+    --danger-hover: #b02323;
     --on-danger: #ffffff;
     --control: #ffffff;
-    --border: #8a7db3;
-    --border-decorative: #ddd2f7;
-    --shadow: 0 12px 40px rgb(50 20 110 / 24%);
-    --backdrop: rgb(31 17 71 / 58%);
-    --busy: #7a4300;
-    --busy-surface: #ffe7b8;
-    --sunset: linear-gradient(90deg, #5b2be0, #d63aa6 55%, #ff8a3d);
-    --glow: rgb(214 58 166 / 10%);
-    /* One per calendar, so they are easy to tell apart */
-    --tone-1: #6a2be0;
-    --on-tone-1: #ffffff;
-    --tone-2: #c02489;
-    --on-tone-2: #ffffff;
-    --tone-3: #b84a00;
-    --on-tone-3: #ffffff;
-    --tone-4: #0b7a6b;
-    --on-tone-4: #ffffff;
-    --tone-5: #1766c9;
-    --on-tone-5: #ffffff;
-    --tone-6: #a1262f;
-    --on-tone-6: #ffffff;
+    --border: #858581;
+    --border-decorative: #e5e5e3;
+    --shadow: 0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -2px rgb(0 0 0 / 5%);
+    --backdrop: rgb(0 0 0 / 40%);
+    --busy: #78350f;
+    --busy-surface: #fef3c7;
 }
 
 [data-theme="dark"] {
-    --surface: #130c26;
-    --surface-raised: #1e1539;
-    --surface-sunken: #2f2256;
-    --text: #f1ecff;
-    --text-muted: #b7abd9;
-    --accent: #c4a8ff;
-    --accent-hover: #d9c7ff;
-    --on-accent: #1f1147;
-    --good: #7ff0bd;
-    --good-surface: #0f3f34;
-    --danger: #ffa79f;
-    --danger-hover: #ffc4bf;
-    --danger-surface: #43201e;
-    --on-danger: #2d0b08;
-    --control: #130c26;
-    --border: #8576b3;
-    --border-decorative: #3a2c66;
-    --shadow: 0 12px 40px rgb(0 0 0 / 60%);
-    --backdrop: rgb(0 0 0 / 65%);
-    --busy: #ffd27a;
-    --busy-surface: #4a3209;
-    --glow: rgb(214 58 166 / 20%);
-    --tone-1: #c4a8ff;
-    --on-tone-1: #1f1147;
-    --tone-2: #ff9bd6;
-    --on-tone-2: #3d0629;
-    --tone-3: #ffb27a;
-    --on-tone-3: #3b1700;
-    --tone-4: #7be6d4;
-    --on-tone-4: #03312b;
-    --tone-5: #96c5ff;
-    --on-tone-5: #04254f;
-    --tone-6: #ffa9a6;
-    --on-tone-6: #410a0c;
+    --surface: #121315;
+    --surface-raised: #1a1c1f;
+    --surface-sunken: #25282d;
+    --surface-float: #1a1c1f;
+    --text: #f0f0ee;
+    --text-muted: #a6aab0;
+    --good: #7cc9a6;
+    --good-surface: #1c332a;
+    --danger: #f87171;
+    --danger-surface: #3b2023;
+    --control: #121315;
+    --border: #747982;
+    --border-decorative: #282b2f;
+    --shadow: 0 20px 25px -5px rgb(0 0 0 / 60%), 0 10px 10px -5px rgb(0 0 0 / 40%);
+    --backdrop: rgb(0 0 0 / 55%);
+    --busy: #fcd34d;
+    --busy-surface: #3a2c12;
 }
+
+/* The accents a person can pick in Settings, Appearance: Radix colour scales */
+:root, [data-accent="indigo"] { --accent: #3e63dd; --accent-hover: #3358d4; --on-accent: #ffffff; --accent-text: #314ca7; --accent-surface: #edf2fe; }
+[data-accent="blue"] { --accent: #0090ff; --accent-hover: #0588f0; --on-accent: #0b1015; --accent-text: #0b61ad; --accent-surface: #e6f4fe; }
+[data-accent="violet"] { --accent: #6e56cf; --accent-hover: #654dc4; --on-accent: #ffffff; --accent-text: #55439b; --accent-surface: #f4f0fe; }
+[data-accent="plum"] { --accent: #ab4aba; --accent-hover: #a144af; --on-accent: #ffffff; --accent-text: #7d3489; --accent-surface: #fbebfb; }
+[data-accent="crimson"] { --accent: #e93d82; --accent-hover: #df3478; --on-accent: #0b1015; --accent-text: #ab1853; --accent-surface: #ffe9f0; }
+[data-accent="orange"] { --accent: #f76b15; --accent-hover: #ef5f00; --on-accent: #0b1015; --accent-text: #ab4200; --accent-surface: #ffefd6; }
+[data-accent="amber"] { --accent: #ffc53d; --accent-hover: #ffba18; --on-accent: #0b1015; --accent-text: #905400; --accent-surface: #fff7c2; }
+[data-accent="jade"] { --accent: #29a383; --accent-hover: #26997b; --on-accent: #0b1015; --accent-text: #1b6e57; --accent-surface: #e6f7ed; }
+
+[data-theme="dark"], [data-theme="dark"][data-accent="indigo"], [data-theme="dark"] [data-accent="indigo"] { --accent: #3e63dd; --accent-hover: #5472e4; --on-accent: #ffffff; --accent-text: #9eb1ff; --accent-surface: #182449; }
+[data-theme="dark"][data-accent="blue"], [data-theme="dark"] [data-accent="blue"] { --accent: #0090ff; --accent-hover: #3b9eff; --on-accent: #0b1015; --accent-text: #70b8ff; --accent-surface: #0d2847; }
+[data-theme="dark"][data-accent="violet"], [data-theme="dark"] [data-accent="violet"] { --accent: #6e56cf; --accent-hover: #7d66d9; --on-accent: #ffffff; --accent-text: #baa7ff; --accent-surface: #291f43; }
+[data-theme="dark"][data-accent="plum"], [data-theme="dark"] [data-accent="plum"] { --accent: #ab4aba; --accent-hover: #b658c4; --on-accent: #ffffff; --accent-text: #e796f3; --accent-surface: #351a35; }
+[data-theme="dark"][data-accent="crimson"], [data-theme="dark"] [data-accent="crimson"] { --accent: #e93d82; --accent-hover: #ee518a; --on-accent: #0b1015; --accent-text: #ff92ad; --accent-surface: #381525; }
+[data-theme="dark"][data-accent="orange"], [data-theme="dark"] [data-accent="orange"] { --accent: #f76b15; --accent-hover: #ff801f; --on-accent: #0b1015; --accent-text: #ffa057; --accent-surface: #331e0b; }
+[data-theme="dark"][data-accent="amber"], [data-theme="dark"] [data-accent="amber"] { --accent: #ffc53d; --accent-hover: #ffd60a; --on-accent: #0b1015; --accent-text: #ffca16; --accent-surface: #302008; }
+[data-theme="dark"][data-accent="jade"], [data-theme="dark"] [data-accent="jade"] { --accent: #29a383; --accent-hover: #27b08b; --on-accent: #0b1015; --accent-text: #1fd8a4; --accent-surface: #0f2e22; }
 
 /* Hand the same colours to Pico */
 :root:root, [data-theme]:root {
@@ -84,20 +75,22 @@
     --pico-h1-color: var(--text);
     --pico-h2-color: var(--text);
     --pico-h3-color: var(--text);
-    --pico-primary: var(--accent);
-    --pico-primary-hover: var(--accent-hover);
+    --pico-font-family: var(--font);
+    --pico-primary: var(--accent-text);
+    --pico-primary-hover: var(--accent-text);
     --pico-primary-underline: currentcolor;
-    --pico-primary-focus: var(--accent);
+    --pico-primary-focus: var(--accent-text);
     --pico-form-element-background-color: var(--control);
     --pico-form-element-active-background-color: var(--control);
     --pico-form-element-border-color: var(--border);
-    --pico-form-element-active-border-color: var(--accent);
+    --pico-form-element-active-border-color: var(--accent-text);
     --pico-form-element-color: var(--text);
     --pico-form-element-placeholder-color: var(--text-muted);
     --pico-form-element-invalid-border-color: var(--danger);
     --pico-form-element-invalid-active-border-color: var(--danger);
     --pico-switch-background-color: var(--border);
-    --pico-switch-checked-background-color: var(--accent);
+    --pico-switch-checked-background-color: var(--accent-text);
+    --pico-switch-color: var(--surface);
     --pico-card-background-color: var(--surface-raised);
     --pico-font-size: 100%;
 }

@@ -1,13 +1,21 @@
 {% extends "settings/layout.html" %}
+{% from "icons.html" import icon %}
 {% import "macros.html" as ui %}
 {% block tab %}
 <section class="rows">
-    {% call ui.row("Theme", "Kept on this device.") %}
-    <select aria-label="Theme" id="theme" data-theme-choice>
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-    </select>
+    {% call ui.row("Theme", "Only on this device. System follows your phone or computer.") %}
+    <div class="segments" role="radiogroup" aria-label="Theme">
+        {% for value in ("light", "dark", "system") %}
+        <label><input type="radio" name="theme" value="{{ value }}" data-theme-choice>{{ value | capitalize }}</label>
+        {% endfor %}
+    </div>
+    {% endcall %}
+    {% call ui.row("Accent color", "Buttons, links and selection. Only on this device.") %}
+    <fieldset class="swatches" aria-label="Accent color">
+        {% for value in ("indigo", "blue", "violet", "plum", "crimson", "orange", "amber", "jade") %}
+        <button type="button" class="swatch" data-accent="{{ value }}" data-accent-choice="{{ value }}" aria-label="{{ value | capitalize }}" title="{{ value | capitalize }}" aria-pressed="false">{{ icon("check") }}</button>
+        {% endfor %}
+    </fieldset>
     {% endcall %}
 </section>
 {% endblock %}

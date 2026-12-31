@@ -592,8 +592,7 @@ function toggleMenu(open) {
 let syncTimer;
 
 function prepare() {
-    const choice = $('[data-theme-choice]');
-    if (choice) choice.value = window.theme.choice();
+    showAppearance();
     $('.tabs [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
     const notice = $('#open-notice');
     if (notice) notice.hidden = localStorage.getItem('open-notice') === 'dismissed';
@@ -601,6 +600,13 @@ function prepare() {
     clearTimeout(syncTimer);
     if ($('[data-syncing]')) syncTimer = setTimeout(watchSync, 2000);
     setUpLogs();
+}
+
+function showAppearance() {
+    $$('[data-theme-choice]').forEach(input => { input.checked = input.value === window.theme.choice(); });
+    $$('[data-accent-choice]').forEach(button => {
+        button.setAttribute('aria-pressed', button.dataset.accentChoice === window.theme.accent());
+    });
 }
 
 function watchSync() {
@@ -653,6 +659,9 @@ document.addEventListener('click', async event => {
     else if ('themeToggle' in data) {
         window.theme.set(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
         prepare();
+    } else if (data.accentChoice) {
+        window.theme.setAccent(data.accentChoice);
+        showAppearance();
     } else if (data.dismiss) {
         localStorage.setItem(data.dismiss, 'dismissed');
         document.getElementById(data.dismiss).hidden = true;
