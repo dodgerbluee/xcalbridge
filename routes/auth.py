@@ -49,8 +49,10 @@ def create_admin(
     confirm_password: str = Form(""),
     setup_code: str = Form(""),
 ) -> Response:
-    if not request.state.accounts:
-        accounts.check_setup_code(setup_code)
+    # Before the password is hashed, so a stranger cannot keep the server busy with this
+    if request.state.accounts:
+        raise accounts.AccountError("This app already has an admin. Sign in instead.")
+    accounts.check_setup_code(setup_code)
     if password != confirm_password:
         raise accounts.AccountError("The two passwords don't match.", "confirm_password")
     user = accounts.create_user(name, username, "", password, first=True)

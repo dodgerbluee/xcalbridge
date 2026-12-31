@@ -237,6 +237,12 @@ class SsoTests(AppTest):
         self.assertIn("Audience", str(logs.recent("warnings")[0]))
         self.assertNotIn(SECRET, str(logs.recent()))
 
+    def test_nobody_can_add_lines_to_the_log(self):
+        self.set_up()
+        self.go(code="", error="x\n2027-01-01 [INFO] all\r\u2028 fine\x1b[2J")
+        self.assertIn("The provider answered: x 2027-01-01 [INFO] all   fine", self.last_warning())
+        self.assertTrue(self.last_warning().isprintable())
+
     # -- who is who ----------------------------------------------------------
 
     def test_a_matching_name_never_connects(self):

@@ -15,7 +15,7 @@ STAND_INS = {
     "id": 'case "$*" in "-u app") echo 4242;; *) echo 0;; esac',
     "setpriv": 'while case "$1" in --*) true;; *) false;; esac; do shift; done; exec "$@"',
     "chown": 'shift 2; printf "%s\\n" "$@" >> "$CHOWNED"',
-    "stat": 'case "$3" in */mounted*) echo "$ROOT/mounted";; *) echo /;; esac',
+    "stat": 'case "$3" in */mounted*) case "$2" in %u:%g) echo "$OWNER";; *) echo "$ROOT/mounted";; esac;; *) echo /;; esac',
 }
 
 
@@ -39,14 +39,17 @@ class EntrypointTests(unittest.TestCase):
         (path / "file").touch()
         return path
 
-    def start(self, data=None):
+    def start(self, data=None, owner=""):
         """Return the paths that were handed to the app, and what the script said."""
         log = self.root / "chowned"
         log.touch()
         ran = subprocess.run(
             ["sh", str(SCRIPT), "echo", "the app", "--", "started"], capture_output=True, text=True, timeout=30,
             env={"PATH": f"{self.root}/bin:{os.environ['PATH']}", "DATA_DIR": str(data or self.data),
-                 "CHOWNED": str(log), "ROOT": str(self.root)})
+                 "CHOWNED": str(log), "ROOT": str(self.root), "OWNER": owner})
+        if owner:
+            self.assertEqual((ran.returncode, ran.stdout), (1, ""))
+            return set(), ran.stderr
         self.assertEqual((ran.returncode, ran.stdout), (0, "the app -- started\n"), ran.stderr)
         return set(log.read_text().split("\n")) - {""}, ran.stderr
 
@@ -80,6 +83,14 @@ class EntrypointTests(unittest.TestCase):
         chowned, said = self.start()
         self.assertFalse([path for path in chowned if path.startswith(str(system))])
         self.assertIn("not a mounted folder", said)
+
+    @unittest.skipIf(os.geteuid() == 0, "Root can write everywhere")
+    def test_data_it_may_not_write_to_is_explained(self):
+        """Such as an upgraded volume in a container without any capabilities."""
+        self.data.chmod(0o555)
+        self.addCleanup(self.data.chmod, 0o755)
+        self.assertIn('user: "10001:10001"', self.start(owner="10001:10001")[1])
+        self.assertIn('without "user:"', self.start(owner="0:0")[1])
 
 
 if __name__ == "__main__":

@@ -10,13 +10,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from config import MAX_ROWS
-from database import create_source, get_source_by_slug, list_sources, unique_slug
+from database import create_source, delete_source, get_source_by_slug, list_sources, unique_slug
 from models import SOURCE_TYPES, ColumnMapping, EventData, Source, SourceCreate
 from services.enrich import events_to_json
 from services.errors import UserError
+from services.ics_generator import build_ics
 from services.parser import is_url
 from services.sources import check_source
-from services.sync import publish_events, start_sync
+from services.sync import delete_source_files, publish_events, start_sync
 
 _FIELDS = {"name", "slug", "source_type", "source_url", "kid_name", "sport", "season", "year",
            "default_duration_minutes", "column_mapping", "last_sync"}
@@ -89,12 +90,42 @@ def _read(data: bytes) -> List[_Calendar]:
         raise UserError("That is not a file exported from this app. Nothing was imported.", "file") from None
 
 
+def check_events(events: List[EventData], duration_minutes: Optional[int] = None) -> None:
+    """Raise ValueError unless these events can be published."""
+    check_event_times(events)
+    try:
+        build_ics(events, 0, "", duration_minutes)
+    except OverflowError as exc:  # such as the day after 9999-12-31
+        raise ValueError(str(exc)) from exc
+
+
 def import_calendars(data: bytes) -> Tuple[int, int, int]:
     """Add the calendars that are not here yet. Returns how many were added, skipped and given a new address."""
     calendars = _read(data)
     for calendar in calendars:
         calendar.source_url = check_source(calendar.source_type, calendar.source_url)
-    added = moved = 0
+        try:
+            check_events(calendar.events, calendar.default_duration_minutes)
+        except ValueError:
+            raise UserError(f"Calendar {calendar.name} in that file has an event with a date that can't be used. "
+                            "Nothing was imported.", "file") from None
+    created: List[Source] = []
+    try:
+        moved = _add(calendars, created)
+    except BaseException:
+        # Such as a full disk. Half an import would be hard to tell from a whole one.
+        for source in created:
+            delete_source_files(source)
+            delete_source(source.id)
+        raise
+    for source in created:
+        if is_url(source.source_type):
+            start_sync(source)
+    return len(created), len(calendars) - len(created), moved
+
+
+def _add(calendars: List[_Calendar], created: List[Source]) -> int:
+    moved = 0
     for calendar in calendars:
         # The feed address says which calendar it is. What is here already is never changed.
         if get_source_by_slug(calendar.slug):
@@ -106,14 +137,8 @@ def import_calendars(data: bytes) -> Tuple[int, int, int]:
             season=calendar.season, year=calendar.year, default_duration_minutes=calendar.default_duration_minutes,
             events_json=events_to_json(calendar.events),
         ), slug)
-        _publish(source, calendar.events)
-        added += 1
+        created.append(source)
+        if calendar.events:
+            publish_events(source, calendar.events)
         moved += slug != calendar.slug
-    return added, len(calendars) - added, moved
-
-
-def _publish(source: Source, events: List[EventData]) -> None:
-    if events:
-        publish_events(source, events)
-    if is_url(source.source_type):
-        start_sync(source)
+    return moved

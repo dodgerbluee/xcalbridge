@@ -57,7 +57,7 @@ MAX_UNPACKED_SIZE = 200 * 1024 * 1024
 MAX_ROWS = 10_000
 MAX_COLUMNS = 500
 MAX_PDF_PAGES = 50
-MAX_IMAGE_PIXELS = 50_000_000
+MAX_IMAGE_PIXELS = 35_000_000  # a letter page at 600 dots per inch
 
 
 def ensure_dirs() -> None:

@@ -24,8 +24,9 @@ from tests.base import PASSWORD, AppTest
 import config
 import main
 from database import connect, update_settings
-from services import accounts, logs
+from services import accounts, avatars, logs
 from services.access import client_address
+from services.errors import UserError
 
 FEED = "/feeds/billy_soccer_spring_27.ics"
 
@@ -275,11 +276,84 @@ class SignInTests(AppTest):
         for _ in range(10):
             self.attempt("sam", "wrong")
         self.assertEqual(owner("sam", PASSWORD).status_code, 429)
-        fake = TestClient(main.app, cookies={"xcalbridge_device": "a." + "0" * 64})
+        fake = TestClient(main.app, cookies={"xcalbridge_device": f"a.{int(time.time())}." + "0" * 64})
         self.assertEqual(self.send("POST", "/sign-in", fake, data={"username": "robin", "password": PASSWORD}).status_code, 429)
         for _ in range(10):
             owner("robin", "wrong")
         self.assertEqual(owner("robin", PASSWORD).status_code, 429)
+
+    def test_a_known_browser_is_forgotten(self):
+        """After 90 days, and when the password changes, so a copied mark stops working."""
+        def cookie(client):
+            return next(c.value for c in client.cookies.jar if c.name == "xcalbridge_device")
+
+        def known(value):
+            with connect() as conn:
+                row = conn.execute("SELECT * FROM users WHERE id = 1").fetchone()
+            return bool(accounts._known_device(value, row))
+
+        old = cookie(self.signed_in("robin"))
+        self.assertTrue(known(old))
+        device, issued, mark = old.split(".")
+        for changed in (f"{device}.{int(issued) + 1}.{mark}", f"{device}.{mark}", f"{device}{issued}..{mark}", "", "é.1.é"):
+            self.assertFalse(known(changed), changed)
+        with mock.patch("services.accounts.time.time", return_value=time.time() + 90 * 24 * 3600 + 5):
+            self.assertFalse(known(old))
+        answer = self.send("POST", "/settings/account/password", data={
+            "current_password": PASSWORD, "new_password": "a new password 1", "confirm_password": "a new password 1"})
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertFalse(known(old))
+        self.assertTrue(known(cookie(self.client)))  # the browser that changed it
+
+    def test_collecting_known_browsers_gives_few_more_guesses(self):
+        marks = [accounts.device_cookie(1) for _ in range(6)]
+        outcomes = []
+        with mock.patch("services.accounts._matches", return_value=False):
+            for mark in marks:
+                for _ in range(10):
+                    try:
+                        accounts.authenticate("robin", "wrong", "198.51.100.1", mark)
+                    except accounts.AccountError as exc:
+                        outcomes.append(exc.status)
+        self.assertEqual((outcomes.count(400), outcomes.count(429)), (30, 30))
+
+    def test_guessing_the_current_password_from_an_open_session_is_limited(self):
+        ways = [("POST", "/settings/account/password", {"new_password": "another password", "confirm_password": "another password"}),
+                ("POST", "/settings/account/profile", {"username": "robin2"}),
+                ("POST", "/settings/account/delete", {"typed_username": "robin"})]
+        for method, path, data in ways:
+            accounts._failures.clear()
+            codes = [self.send(method, path, data={**data, "current_password": "wrong"}).status_code for _ in range(11)]
+            self.assertEqual(codes, [400] * 10 + [429], path)
+            # The other forms share the count, and the right password does not get past it
+            for method_, path_, data_ in ways:
+                answer = self.send(method_, path_, data={**data_, "current_password": PASSWORD})
+                self.assertEqual(answer.status_code, 429, path_)
+        # Signing in is counted apart
+        self.assertEqual(self.attempt("robin", PASSWORD).status_code, 200)
+
+    def test_nothing_is_hashed_for_a_stranger_who_cannot_succeed(self):
+        accounts._setup_code = "AAAA"
+        form = {"username": "x", "password": PASSWORD, "confirm_password": PASSWORD, "setup_code": "AAAA"}
+        taken = {**form, "username": "robin"}
+        invite = self.send("POST", "/admin/invites", data={}).json()["link"]["path"]
+        with mock.patch("services.accounts._hash", side_effect=AssertionError("hashed")):
+            for path, data in (("/setup", form), ("/invite/unknown", form), (invite, taken)):
+                self.assertEqual(self.send("POST", path, TestClient(main.app), data=data).status_code, 400, path)
+            with mock.patch("services.accounts.any_users", return_value=False):
+                answer = self.send("POST", "/setup", TestClient(main.app), data={**form, "setup_code": "BBBB"})
+            self.assertEqual(answer.json()["field"], "setup_code")
+
+    def test_one_invite_cannot_keep_the_server_hashing(self):
+        token = self.send("POST", "/admin/invites", data={}).json()["link"]["path"].rsplit("/")[-1]
+        codes = []
+        with mock.patch("services.accounts._hash", return_value="x") as hashed, \
+                mock.patch("services.invites.use", side_effect=accounts.AccountError("used")):
+            for n in range(12):
+                with self.assertRaises(accounts.AccountError) as caught:
+                    accounts.create_user("", f"new{n}", "", PASSWORD, invite=token)
+                codes.append(caught.exception.status)
+        self.assertEqual((hashed.call_count, codes.count(429)), (5, 7))
 
     def test_long_values_are_refused_before_anything_is_kept(self):
         for path in ("/sign-in", "/setup", "/invite/x"):
@@ -325,7 +399,7 @@ class SignInTests(AppTest):
                 return exc.status
 
         ways = [lambda n=n: accounts.authenticate(f"junk{n}", "wrong", f"198.51.100.{n}") for n in range(20)]
-        ways += [lambda n=n: accounts._confirm_password(1, "wrong") for n in range(20)]
+        ways += [lambda n=n: accounts.confirm_password(1, "wrong") for n in range(20)]
         ways += [lambda n=n: accounts.create_user("", f"new{n}", "", PASSWORD) for n in range(20)]
         ways += [lambda n=n: accounts.reset_password("nobody", PASSWORD) for n in range(20)]
         hasher = mock.Mock(hash=mock.Mock(side_effect=lambda _: slow() and "x"), verify=mock.Mock(side_effect=slow))
@@ -516,6 +590,17 @@ class InviteTests(AppTest):
         path = self.send("POST", "/admin/invites", sam, data={}).json()["link"]["path"]
         self.send("POST", "/admin/users/2", data={"username": "sam"})
         self.assertEqual(self.accept(path, "alex").status_code, 400)
+        # For good, also when they become an admin again
+        self.send("POST", "/admin/users/2", data={"username": "sam", "is_admin": "true"})
+        self.assertEqual(self.accept(path, "alex").status_code, 400)
+        path = self.send("POST", "/admin/invites", self.signed_in("sam"), data={}).json()["link"]["path"]
+        for disabled in ("true", ""):
+            self.send("POST", "/admin/users/2", data={"username": "sam", "is_admin": "true", "disabled": disabled})
+            self.assertEqual(self.accept(path, "alex").status_code, 400)
+        # A change that keeps the role keeps the invites
+        path = self.send("POST", "/admin/invites", self.signed_in("sam"), data={}).json()["link"]["path"]
+        self.send("POST", "/admin/users/2", data={"username": "sam", "name": "Sam", "is_admin": "true"})
+        self.assertEqual(self.accept(path, "alex").status_code, 200)
 
     def test_only_admins_invite(self):
         sam = TestClient(main.app)
@@ -556,8 +641,50 @@ class AvatarTests(AppTest):
     def test_other_files_are_refused(self):
         gif = self.picture("GIF")
         for data in (b"", b"<svg xmlns='http://www.w3.org/2000/svg'/>", gif, self.picture()[:60],
-                     self.picture(size=(6001, 1)), b"x" * (8 * 1024 * 1024 + 1)):
+                     self.picture(size=(1025, 1)), b"x" * (2 * 1024 * 1024 + 1)):
             self.assertEqual(self.upload(data).status_code, 400, data[:20])
+
+    def test_a_huge_picture_is_refused_before_it_is_unpacked(self):
+        with mock.patch("PIL.ImageFile.ImageFile.load", side_effect=AssertionError("unpacked")):
+            answer = self.upload(self.picture(size=(6000, 6000)))
+        self.assertEqual((answer.status_code, "1024" in answer.text), (400, True))
+
+    def test_one_picture_at_a_time_with_a_short_queue(self):
+        running, most, gate = [], [], threading.Event()
+
+        def slow(data):
+            running.append(1)
+            most.append(len(running))
+            gate.wait(20)
+            running.pop()
+            return b"x"
+
+        def outcome(_):
+            try:
+                avatars.save(1, io.BytesIO(b"x"))
+                return 200
+            except UserError as exc:
+                return exc.status
+
+        with mock.patch("services.avatars._redraw", slow), ThreadPoolExecutor(20) as pool:
+            work = [pool.submit(outcome, n) for n in range(20)]
+            deadline = time.monotonic() + 10
+            while sum(job.done() for job in work) < 9 and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual([job.result() for job in work if job.done()], [429] * 9)
+            gate.set()
+        self.assertEqual((max(most), [job.result() for job in work].count(200)), (1, 11))
+
+    def test_a_turned_photo_stands_upright(self):
+        photo = Image.new("RGB", (400, 400), "red")
+        photo.paste("blue", (0, 0, 400, 200))
+        exif = Image.Exif()
+        exif[0x0112] = 3  # upside down
+        buffer = io.BytesIO()
+        photo.save(buffer, "JPEG", exif=exif)
+        self.upload(buffer.getvalue())
+        with Image.open(io.BytesIO(self.client.get("/avatar/1").content)) as image:
+            self.assertGreater(image.getpixel((128, 20))[0], 200)
 
     def test_who_sees_it(self):
         sam = self.signed_in("sam")

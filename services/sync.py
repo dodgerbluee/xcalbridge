@@ -75,13 +75,13 @@ def _read_schedule(source: Source):
     if source.source_type.endswith("_url"):
         if not source.source_url:
             raise UserError("This calendar has no link. Edit it and add one.")
-        return read_remote_source(source.source_url, source.source_type)
+        return read_remote_source(source.source_url, source.source_type, wait=True)
     if not source.upload_filename:
         raise UserError("This calendar has no file. Edit it and choose one.")
     file_path = UPLOADS_DIR / source.upload_filename
     if not file_path.exists():
         raise UserError("The uploaded file is missing. Edit this calendar and choose it again.")
-    return read_spreadsheet(file_path, source.source_type)
+    return read_spreadsheet(file_path, source.source_type, wait=True)
 
 
 def _sync(source: Source) -> None:

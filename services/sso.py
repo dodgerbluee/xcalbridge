@@ -45,6 +45,10 @@ _CLOCK_DRIFT = 60
 class SsoError(UserError):
     """Why single sign-on did not work. For admins and the log, not for whoever is signing in."""
 
+    def __init__(self, message: str, field: Optional[str] = None) -> None:
+        # It may quote the provider or the visitor, who must not be able to write log lines of their own
+        super().__init__("".join(letter if letter.isprintable() else " " for letter in message), field)
+
 
 class NotConnected(Exception):
     pass

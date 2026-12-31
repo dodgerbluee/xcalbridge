@@ -12,10 +12,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
-# The app's own user. The entrypoint hands /data to it.
+# The app's own user. /data stays with root, and the entrypoint hands it over. A container
+# without any capabilities cannot do that, and still works as root.
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app \
-    && mkdir -p /data/feeds /data/uploads \
-    && chown -R app:app /data
+    && mkdir -p /data/feeds /data/uploads
 
 # Install dependencies first (layer caching)
 COPY requirements.txt .
