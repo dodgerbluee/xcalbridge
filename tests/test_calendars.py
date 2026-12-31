@@ -26,12 +26,12 @@ import pandas as pd
 from PIL import Image, ImageDraw
 
 # First, because it points the app at a temporary folder
-from tests.base import CSV, AppTest
+from tests.base import CSV, PASSWORD, AppTest
 
 import config
 import database
 from database import connect, get_setting, init_db, list_sources, update_settings
-from services import excel, fetch, ics_generator, logs, scheduler, sync, transfer, venues
+from services import accounts, excel, fetch, ics_generator, logs, scheduler, sync, transfer, venues
 from services.errors import UserError
 from services.parser import _read, read_spreadsheet_from_bytes
 from services.reader import TOO_SLOW
@@ -252,8 +252,8 @@ class UploadTests(AppTest):
             self.skipTest("Tesseract not installed")
         image = Image.new("RGB", (1000, 300), "white")
         draw = ImageDraw.Draw(image)
-        for line, text in enumerate(("Date Time Field Opponent", "09/12/2027 12:25 PM Field 1 SO S03 Away",
-                                     "09/19/2027 10:45 AM Field 2 SO S02 Home")):
+        for line, text in enumerate(("Date Time Field Opponent", "04/12/2027 2:05 PM Field 1 SO S13 Away",
+                                     "04/19/2027 9:15 AM Field 2 SO S12 Home")):
             draw.text((20, 20 + line * 60), text, fill="black", font_size=32)
         buffer = io.BytesIO()
         image.save(buffer, "PDF")
@@ -358,7 +358,7 @@ class SlowFileTests(AppTest):
 
     def test_several_pages_are_read_and_a_repeated_picture_once(self):
         self.tesseract('echo read >> "$LOG"; n=$(wc -l < "$LOG"); '
-                       'echo "09/1$((n))/2027 12:25 PM Field 1 SO S03 Away" > "$2.txt"')
+                       'echo "09/1$((n))/2027 2:05 PM Field 1 SO S13 Away" > "$2.txt"')
         df = read_spreadsheet_from_bytes(self.pdf([0, 50, 100, 0, 50, 0]), "pdf_upload")
         self.assertEqual((len(df), self.log.read_text().count("read")), (3, 3))
 
@@ -651,6 +651,72 @@ class BackgroundTests(AppTest):
             update_settings({"address_lookup": "0"})
             venues.resolve_locations(["North Park"])
             self.assertEqual(search.call_count, 1)
+
+
+class KnownPlacesTests(AppTest):
+    ADDRESS = "100 Example Ave, Springfield"
+
+    def save(self, text, client=None):
+        return self.send("POST", "/settings/places", client, data={"places": text})
+
+    def test_an_admin_enters_them_and_the_next_sync_uses_them(self):
+        self.add_calendar()
+        self.assertEqual(self.source().events_json.count("Memorial Stadium"), 2)
+        self.assertEqual(self.save(f"\n Memorial   Stadium = {self.ADDRESS}\nNorth Park=1 Example St = Gate 2\n").status_code, 200)
+        self.assertEqual(venues.known_places(), {"Memorial Stadium": self.ADDRESS, "North Park": "1 Example St = Gate 2"})
+        self.assertIn(f"Memorial Stadium = {self.ADDRESS}\n", self.client.get("/settings/places/edit").text)
+        self.client.post("/api/sources/1/sync")
+        self.wait()
+        self.assertIn("LOCATION:100 Example Ave", self.client.get(FEED).text)
+        self.assertEqual(self.save("").status_code, 200)
+        self.assertEqual(venues.known_places(), {})
+
+    def test_mistakes_change_nothing(self):
+        self.save(f"North Park = {self.ADDRESS}")
+        for text in ("South Park", "= x", "South Park =", "--- = x", "a = " + "x" * 600,
+                     "\n".join(f"Park {n} = x" for n in range(201))):
+            answer = self.save(text)
+            self.assertEqual((answer.status_code, answer.json()["field"]), (400, "places"), text[:30])
+        self.assertEqual(venues.known_places(), {"North Park": self.ADDRESS})
+
+    def test_only_admins(self):
+        self.create_admin()
+        accounts.create_user("Sam", "sam", "", PASSWORD)
+        sam = self.signed_in("sam")
+        self.assertEqual(self.save("North Park = x", sam).status_code, 403)
+        self.assertEqual(sam.get("/settings/places/edit").status_code, 403)
+        self.assertNotIn("Known places", sam.get("/settings/calendars").text)
+        self.assertIn("Known places", self.client.get("/settings/calendars").text)
+
+    def test_an_upgrade_keeps_the_addresses_an_earlier_version_knew(self):
+        self.add_calendar()
+        self.add_calendar(kid_name="Alex")
+        self.add_calendar(kid_name="Edited")
+
+        def event(location, description):
+            return {"event_name": "Game", "date": "2027-03-05", "start_time": "18:00", "location": location, "description": description}
+
+        events = [event(self.ADDRESS, "Wear Blue\nCedar Fields - Phase 1 - 5A - 20x30"),
+                  event(self.ADDRESS, "Cedar Fields - Phase 1 - 5C - 20x30"),
+                  event("9 Wrong St, Springfield", "Cedar Fields - Phase 1 - 7"),
+                  event("2 Example St, Springfield", "North Park"),       # from OpenStreetMap
+                  event("Memorial Stadium", "Bring water"), event("3 Example St", None)]
+        with connect() as conn:
+            conn.execute("DELETE FROM settings WHERE key = 'known_places'")
+            conn.execute("UPDATE sources SET events_json = ? WHERE id = 1", (json.dumps(events),))
+            conn.execute("UPDATE sources SET events_json = 'broken' WHERE id = 2")
+            conn.execute("UPDATE sources SET events_json = ?, events_edited = 1 WHERE id = 3",
+                         (json.dumps([event("5 Example St", "South Park")]),))
+        cache = self.data / "venue_cache.json"
+        cache.write_text(json.dumps({"north park": "2 Example St, Springfield"}))
+        venues.learn_places()
+        self.assertEqual(venues.known_places(), {"Cedar Fields Phase 1": self.ADDRESS})
+        found = venues.resolve_locations(["Cedar Fields - Phase One - 9B", "North Park"])
+        self.assertEqual(list(found.values()), [self.ADDRESS, "2 Example St, Springfield"])
+        # Only once, so what an admin removes stays away
+        self.save("")
+        venues.learn_places()
+        self.assertEqual(venues.known_places(), {})
 
 
 if __name__ == "__main__":

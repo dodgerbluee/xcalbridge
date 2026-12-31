@@ -29,6 +29,9 @@ _PHASE = re.compile(
 # Short pitch/field codes like 5A, 12, A3 — not full venue names
 _FIELD_CODE = re.compile(r"^[A-Z]\d{1,3}[A-Z]?$|^\d{1,3}[A-Z]$|^\d{1,2}$", re.IGNORECASE)
 
+# What a location says about the field rather than the place
+FIELD_PART = re.compile(f"(?:{_DIMENSION.pattern}|{_FIELD_CODE.pattern})", re.IGNORECASE)
+
 
 def extract_field(location: Optional[str]) -> Optional[str]:
     """Pull a field/pitch identifier out of a location string, if present."""

@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from config import VERSION, ensure_dirs
 from database import connect, init_db
 from routes import admin, api, auth, feeds, preferences, ui
-from services import accounts, logs
+from services import accounts, logs, venues
 from services.access import BodyLimit, access_middleware
 from services.errors import UserError
 from services.scheduler import start_scheduler, stop_scheduler
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting xCalBridge %s", VERSION)
     ensure_dirs()
     init_db()
+    venues.learn_places()
     accounts.announce_setup_code()
     start_scheduler()
     logger.info("Application ready")

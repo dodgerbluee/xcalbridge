@@ -292,7 +292,7 @@ class SsoTests(AppTest):
             answer = self.send("POST", "/sign-in", TestClient(main.app), data={"username": account.username, "password": password})
             self.assertEqual(answer.status_code, 400)
         # A provider that breaks must not lock everyone out, so this admin does not count as the last one
-        accounts.update_user(account.id, "", account.username, "", "", True, False)
+        accounts.update_user(account.id, "", account.username, "", "", True, False, confirmed=True)
         self.assertEqual(self.send("DELETE", "/admin/users/1").status_code, 400)
         self.go(person)
         self.assertEqual(self.send("POST", "/settings/account/delete", person, data={"typed_username": "x"}).status_code, 400)

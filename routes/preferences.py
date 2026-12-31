@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from database import get_all_settings, update_settings
 from models import EVENT_DURATION_OPTIONS
-from services import accounts, ai, avatars, sso, transfer
+from services import accounts, ai, avatars, sso, transfer, venues
 from services.errors import UserError
 from services.access import COOKIE, require_admin, set_attempt, set_device_cookie
 from services.scheduler import reschedule_sync
@@ -87,7 +87,7 @@ def settings_page(request: Request, tab: str) -> Response:
         durations=with_current(
             EVENT_DURATION_OPTIONS, int(settings["default_event_duration_minutes"]), "minutes"),
         common_zones=_COMMON_ZONES, zones=sorted(available_timezones()),
-        ollama_error=ai.last_error, session=request.state.session, provider=sso.get_provider(),
+        ollama_error=ai.last_error, places=venues.known_places(), session=request.state.session, provider=sso.get_provider(),
         sso_result=request.query_params.get("sso", ""),
     )
 
@@ -133,6 +133,18 @@ def save_option(request: Request, tasks: BackgroundTasks, key: str, value: str =
     if key == "sync_interval_hours":
         reschedule_sync(int(value))
     return done("Saved")
+
+
+@router.get("/places/edit", dependencies=[Depends(require_admin)])
+def places_dialog(request: Request) -> Response:
+    return render(request, "dialogs/places.html", places=venues.known_places())
+
+
+@router.post("/places", dependencies=[Depends(require_admin)])
+def save_places(places: str = Form("")) -> Dict[str, str]:
+    count = venues.save_places(places)
+    logger.info("Known places changed: %d", count)
+    return done("Known places saved. Calendars use them from their next sync")
 
 
 @router.get("/ollama/edit", dependencies=[Depends(require_admin)])

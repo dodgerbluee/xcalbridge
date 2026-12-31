@@ -36,6 +36,18 @@
 </div>
 {% endmacro %}
 
+{# Asks the admin for their own password once a control with data-grants gives someone access #}
+{% macro confirm_admin(user) %}
+<div data-confirm-admin hidden>
+    {% if user.has_password %}
+    {{ field("current_password", "Your current password", type="password", autocomplete="current-password", required=True,
+             hint="Confirms that it is you who gives this access.") }}
+    {% else %}
+    <p class="notice" role="note">Your account has no password to confirm this with. Ask another instance admin to set one, or run the reset-password command on the server.</p>
+    {% endif %}
+</div>
+{% endmacro %}
+
 {# The picture, or the first letter of the name #}
 {% macro avatar(person, size="") %}
 <span class="avatar {{ size }}" aria-hidden="true">

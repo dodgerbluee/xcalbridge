@@ -254,8 +254,13 @@ def _block_identity(conn: sqlite3.Connection, user_id: int) -> None:
 
 
 def update_user(user_id: int, name: str, username: str, email: str, password: str,
-                is_admin: bool, disabled: bool, keep_session: str = "") -> None:
-    """An admin changes someone. What affects their access also signs them out."""
+                is_admin: bool, disabled: bool, keep_session: str = "", confirmed: bool = False) -> None:
+    """An admin changes someone. What affects their access also signs them out.
+
+    `confirmed` says that the admin gave their own password, which a new password or a new admin needs.
+    """
+    if password and not confirmed:
+        raise AccountError("Enter your own current password.", "current_password")
     name, username, clean_email = _check_profile(name, username, email)
     hashed = _hash(check_password(password)) if password else None
     try:
@@ -263,6 +268,8 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             if not row:
                 raise AccountError("That user no longer exists.")
+            if is_admin and not row["is_admin"] and not confirmed:
+                raise AccountError("Enter your own current password.", "current_password")
             conn.execute(
                 "UPDATE users SET name=?, username=?, email=?, is_admin=?, disabled=?, "
                 "password_hash=COALESCE(?, password_hash) WHERE id=?",
@@ -303,6 +310,16 @@ def confirm_password(user_id: int, password: str) -> None:
             row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
         if not row or not _matches(row["password_hash"], password):
             raise AccountError("That is not your current password.", "current_password")
+
+
+def confirm_admin(user: User, password: str) -> None:
+    """Before an admin hands out access: a stolen session alone must not be enough to make a lasting admin."""
+    if not user.has_password:
+        raise AccountError("Your account has no password to confirm this with. Ask another instance admin to set one, "
+                           "or run the reset-password command on the server.", "current_password")
+    if not password:
+        raise AccountError("Enter your own current password.", "current_password")
+    confirm_password(user.id, password)
 
 
 def update_profile(user: User, name: str, username: str, email: str,
