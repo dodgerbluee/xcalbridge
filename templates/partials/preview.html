@@ -1,0 +1,24 @@
+{% from "icons.html" import icon %}
+<div data-preview-data data-columns="{{ columns|tojson|forceescape }}" data-mapping="{{ mapping|tojson|forceescape }}">
+{% if error %}<p class="error-text" role="alert">{{ error }}</p>{% endif %}
+{% if events %}
+<h3>{{ events|length }} event{{ "" if events|length == 1 else "s" }}</h3>
+<p class="muted">Change or remove events here before you save. Edits to an uploaded schedule are kept. For a link, the next sync replaces them.</p>
+<table class="stack preview">
+    <thead><tr><th scope="col">Event</th><th scope="col">Date</th><th scope="col">Start</th><th scope="col">End</th><th scope="col">Location</th><th><span class="sr-only">Remove</span></th></tr></thead>
+    <tbody>
+        {% for event in events %}
+        <tr>
+            <td data-label="Event"><input type="text" data-field="event_name" value="{{ event.event_name }}" aria-label="Event {{ loop.index }} name">
+                <input type="hidden" data-field="description" value="{{ event.description or '' }}"></td>
+            <td data-label="Date"><input type="date" data-field="date" value="{{ event.date }}" aria-label="Event {{ loop.index }} date"></td>
+            <td data-label="Start"><input type="time" data-field="start_time" value="{{ event.start_time or '' }}" aria-label="Event {{ loop.index }} start"></td>
+            <td data-label="End"><input type="time" data-field="end_time" value="{{ event.end_time or '' }}" aria-label="Event {{ loop.index }} end"></td>
+            <td data-label="Location"><input type="text" data-field="location" value="{{ event.location or '' }}" aria-label="Event {{ loop.index }} location"></td>
+            <td class="remove"><button type="button" class="icon-button" data-remove aria-label="Remove event {{ loop.index }}">{{ icon("x") }}</button></td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endif %}
+</div>

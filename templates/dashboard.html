@@ -1,19 +1,43 @@
 {% extends "base.html" %}
-
-{% block title %}Dashboard - xCalBridge{% endblock %}
+{% import "macros.html" as ui %}
+{% block title %}Calendars{% endblock %}
 
 {% block content %}
-<h2>Calendar Sources</h2>
-
-{% if not sources %}
-<article>
-    <p>No calendar sources configured yet.</p>
-    <a href="/sources/new" role="button">Add your first source</a>
-</article>
-{% else %}
-<div id="sources-table">
-    {% include "partials/sources_table.html" %}
+{% if not accounts_on %}
+<aside class="notice" id="open-notice" hidden>
+    <p><strong>Anyone who can open this page can change your calendars.</strong>
+        Create an admin account to ask for a sign-in. Calendar feeds keep working without one.</p>
+    <div class="notice-actions">
+        <button type="button" class="ghost" data-dismiss="open-notice">Not now</button>
+        <a role="button" href="/setup">Create admin account</a>
+    </div>
+</aside>
+{% endif %}
+<div class="page-head" {% if dialog %}data-open-dialog="{{ dialog }}"{% endif %}>
+    <h1>Calendars</h1>
+    <button type="button" id="add-calendar" data-dialog="/sources/new/form">{{ icon("plus") }}Add calendar</button>
 </div>
-<div id="feed-preview" class="feed-preview"></div>
+{% if sources %}
+<ul class="list">
+    {% for source in sources %}
+    <li class="row">
+        <div class="row-text">
+            <h2><a href="/sources/{{ source.id }}/events">{{ source.name }}</a> {{ ui.status(source) }}</h2>
+            <p>{{ source_types.get(source.source_type, source.source_type) }} · {{ counts[source.id] }} event{{ "" if counts[source.id] == 1 else "s" }} · Last synced {{ source.last_sync|when }}</p>
+            {% if source.status == "error" %}<p class="error-text">{{ source.error_message or "The last sync failed." }}</p>{% endif %}
+            {{ ui.feed_address(source) }}
+        </div>
+        <div class="row-control">
+            {{ ui.sync_button(source) }}
+            <button type="button" class="ghost" id="edit-{{ source.id }}" data-dialog="/sources/{{ source.id }}/form" aria-label="Edit {{ source.name }}">{{ icon("pencil") }}Edit</button>
+        </div>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<div class="empty">
+    <h2>No calendars yet</h2>
+    <p>Add a schedule from a spreadsheet, a PDF or a link. You get a feed address to subscribe to in your calendar app.</p>
+</div>
 {% endif %}
 {% endblock %}

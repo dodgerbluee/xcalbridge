@@ -1,69 +1,56 @@
+{% from "icons.html" import icon %}
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}xCalBridge{% endblock %}</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-    <link rel="stylesheet" href="/static/style.css">
-    <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>{% block title %}{% endblock %} · xCalBridge</title>
+    <meta name="request-token" content="{{ request_token }}">
+    <script src="/static/theme.js?v={{ static_version }}"></script>
+    <link rel="stylesheet" href="/static/vendor/pico.min.css?v={{ static_version }}">
+    <link rel="stylesheet" href="/static/tokens.css?v={{ static_version }}">
+    <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+    <link rel="manifest" href="/static/manifest.json">
+    <script src="/static/app.js?v={{ static_version }}" defer></script>
 </head>
 <body>
-    <header class="container">
-        <nav>
-            <ul>
-                <li><a href="/"><strong>xCalBridge</strong></a></li>
-            </ul>
-            <ul>
-                <li><a href="#" role="button" class="outline theme-toggle" id="theme-toggle" onclick="toggleTheme(event)" aria-label="Toggle dark mode"></a></li>
-                <li><a href="/settings" role="button" class="outline" aria-label="Settings">&#9881;</a></li>
-                <li><a href="/sources/new" role="button" class="outline">+ Add Source</a></li>
-            </ul>
-        </nav>
+    <a class="skip-link" href="#page">Skip to content</a>
+    <header class="topbar">
+        <div class="container">
+            <a class="brand" href="/">{{ icon("calendar-days") }}xCalBridge</a>
+            {% if user or not (accounts_on or setup_required) %}
+            <div class="menu" id="account-menu">
+                <button type="button" class="menu-button" id="menu-button" aria-expanded="false" aria-controls="menu-items">
+                    {% if user %}
+                    <span class="avatar" aria-hidden="true">{{ user.initial }}</span>
+                    <span class="menu-name">{{ user.name }}</span><span class="sr-only">, account menu</span>
+                    {% else %}
+                    <span class="avatar" aria-hidden="true">{{ icon("settings") }}</span><span class="sr-only">Menu</span>
+                    {% endif %}
+                </button>
+                <div class="menu-items" id="menu-items" hidden>
+                    {% if user %}<p class="menu-who"><strong>{{ user.name }}</strong><small>{{ user.username }}</small></p>{% endif %}
+                    <button type="button" data-theme-toggle><span class="when-light">{{ icon("moon") }}Dark mode</span><span class="when-dark">{{ icon("sun") }}Light mode</span></button>
+                    <a href="/settings">{{ icon("settings") }}Settings</a>
+                    {% if user and user.is_admin %}<a href="/admin">{{ icon("shield") }}Admin</a>{% endif %}
+                    <hr>
+                    {% if user %}
+                    <button type="button" data-post="/sign-out">{{ icon("log-out") }}Sign out</button>
+                    {% else %}
+                    <a href="/setup">{{ icon("user") }}Create admin account</a>
+                    {% endif %}
+                    <a class="menu-version" href="{{ source_url }}/releases" target="_blank" rel="noopener">Version {{ version }}</a>
+                </div>
+            </div>
+            {% endif %}
+        </div>
     </header>
-
-    <main class="container">
+    <main class="container" id="page" tabindex="-1">
         {% block content %}{% endblock %}
     </main>
-
-    <footer class="container">
-        <small>xCalBridge &mdash; Convert sports schedules to ICS feeds</small>
-    </footer>
-
-    <script>
-    (function() {
-        var root = document.documentElement;
-        var btn = document.getElementById('theme-toggle');
-        var saved = localStorage.getItem('xcb-theme');
-        if (saved === 'dark' || saved === 'light') {
-            root.setAttribute('data-theme', saved);
-        }
-        function updateIcon() {
-            var theme = root.getAttribute('data-theme');
-            if (theme === 'dark') {
-                btn.textContent = '\u2600';
-            } else if (theme === 'light') {
-                btn.textContent = '\u263E';
-            } else {
-                var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                btn.textContent = prefersDark ? '\u2600' : '\u263E';
-            }
-        }
-        updateIcon();
-        window.toggleTheme = function(e) {
-            e.preventDefault();
-            var current = root.getAttribute('data-theme');
-            var next;
-            if (current === 'dark') {
-                next = 'light';
-            } else {
-                next = 'dark';
-            }
-            root.setAttribute('data-theme', next);
-            localStorage.setItem('xcb-theme', next);
-            updateIcon();
-        };
-    })();
-    </script>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div class="toasts" id="alerts" aria-live="assertive"></div>
 </body>
 </html>

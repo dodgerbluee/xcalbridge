@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -19,6 +18,15 @@ EVENT_DURATION_OPTIONS: List[Tuple[int, str]] = [
     (210, "3.5 hours"),
     (240, "4 hours"),
 ]
+
+SOURCE_TYPES: Dict[str, str] = {
+    "excel_upload": "Excel upload",
+    "csv_upload": "CSV upload",
+    "pdf_upload": "PDF upload",
+    "excel_url": "Excel link",
+    "csv_url": "CSV link",
+    "pdf_url": "PDF link",
+}
 
 SEASON_OPTIONS: List[str] = ["Spring", "Summer", "Fall", "Winter"]
 
@@ -41,7 +49,7 @@ def build_calendar_name(
     """Build 'Billy Football Spring 26' from source fields."""
     parts: List[str] = []
     for value in (kid_name, sport, season):
-        text = (value or "").strip()
+        text = " ".join((value or "").split())
         if text:
             parts.append(text)
     full_year = _normalize_year(year)
@@ -110,6 +118,7 @@ class Source(BaseModel):
     year: Optional[int] = None
     default_duration_minutes: int = 90
     events_json: Optional[str] = None
+    events_edited: bool = False
     last_sync: Optional[str] = None
     status: str = "pending"
     error_message: Optional[str] = None
@@ -122,6 +131,7 @@ class Source(BaseModel):
 
     @property
     def source_type_display(self) -> str:
+        """Label in API responses. Pages use SOURCE_TYPES."""
         return {
             "excel_upload": "Excel Upload",
             "excel_url": "Excel URL",
@@ -130,15 +140,6 @@ class Source(BaseModel):
             "pdf_upload": "PDF Upload",
             "pdf_url": "PDF URL",
         }.get(self.source_type, self.source_type)
-
-    @property
-    def status_badge(self) -> str:
-        return {
-            "pending": "secondary",
-            "syncing": "warning",
-            "synced": "success",
-            "error": "danger",
-        }.get(self.status, "secondary")
 
 
 # ---------------------------------------------------------------------------
@@ -154,16 +155,3 @@ class EventData(BaseModel):
     location: Optional[str] = None
     description: Optional[str] = None
     all_day: bool = False
-
-
-# ---------------------------------------------------------------------------
-# Settings
-# ---------------------------------------------------------------------------
-
-class AppSettings(BaseModel):
-    """Application settings (persisted as key-value pairs in DB)."""
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.2"
-    sync_interval_hours: int = 3
-    default_event_duration_minutes: int = 90
-    timezone: str = "America/Chicago"

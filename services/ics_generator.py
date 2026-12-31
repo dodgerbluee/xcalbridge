@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
@@ -49,6 +51,11 @@ def _make_uid(source_id: int, event: EventData) -> str:
     return f"{h}@xcalbridge"
 
 
+def _escape(text: str) -> str:
+    """Keep a name on one line, so it cannot add lines of its own to the feed."""
+    return " ".join(text.split()).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+
+
 def generate_ics(
     events: List[EventData],
     source_id: int,
@@ -63,7 +70,7 @@ def generate_ics(
     cal = Calendar()
     # X-WR-CALNAME is non-standard but widely supported
     # for setting a display name on the calendar.
-    cal.extra.append(ContentLine(name="X-WR-CALNAME", value=calendar_name))
+    cal.extra.append(ContentLine(name="X-WR-CALNAME", value=_escape(calendar_name)))
 
     tz = _get_timezone()
     cal.extra.append(ContentLine(name="X-WR-TIMEZONE", value=str(tz)))
@@ -103,10 +110,17 @@ def generate_ics(
 
         cal.events.add(e)
 
-    # Write to disk
+    # Replace the feed in one step, so nobody downloads half a calendar
     FEEDS_DIR.mkdir(parents=True, exist_ok=True)
     feed_path = FEEDS_DIR / f"{slug}.ics"
-    with open(feed_path, "w", encoding="utf-8") as f:
-        f.writelines(cal.serialize_iter())
+    handle, partial = tempfile.mkstemp(dir=FEEDS_DIR, suffix=".tmp")
+    try:
+        with open(handle, "w", encoding="utf-8") as f:
+            f.writelines(cal.serialize_iter())
+        os.chmod(partial, 0o644)
+        os.replace(partial, feed_path)
+    except BaseException:
+        os.unlink(partial)
+        raise
 
     return feed_path

@@ -4,25 +4,45 @@ import os
 from pathlib import Path
 
 
+def _int_env(name: str, default: int, low: int, high: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = low - 1
+    if not low <= value <= high:
+        raise SystemExit(f"{name} must be a whole number from {low} to {high}, not {raw!r}.")
+    return value
+
+
 # Base data directory — /data in Docker, ./data locally
-DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
+DATA_DIR = Path(os.getenv("DATA_DIR") or "data")
 
 DB_PATH = DATA_DIR / "db.sqlite"
 FEEDS_DIR = DATA_DIR / "feeds"
 UPLOADS_DIR = DATA_DIR / "uploads"
 
-# Timezone — used as default for the settings dropdown
-DEFAULT_TIMEZONE = os.getenv("TIMEZONE", "America/Chicago")
+# First-run defaults. After that, both are changed in Settings.
+DEFAULT_TIMEZONE = os.getenv("TIMEZONE") or "America/Chicago"
+SYNC_INTERVAL_HOURS = _int_env("SYNC_INTERVAL_HOURS", 3, 1, 8760)
 
-# Sync interval in hours
-SYNC_INTERVAL_HOURS = int(os.getenv("SYNC_INTERVAL_HOURS", "3"))
+# Used by `python main.py`. The container always listens on 0.0.0.0:8080.
+HOST = os.getenv("HOST") or "0.0.0.0"
+PORT = _int_env("PORT", 8080, 1, 65535)
 
-# Server settings
-HOST = os.getenv("HOST", "0.0.0.0")
-PORT = int(os.getenv("PORT", "8080"))
+# Release number, set by the image build
+VERSION = os.getenv("APP_VERSION") or "dev"
+SOURCE_URL = "https://github.com/dodgerbluee/xcalbridge"
 
-# Maximum upload size (50 MB)
+# Limits on files people upload or link to
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024
+MAX_UNPACKED_SIZE = 200 * 1024 * 1024
+MAX_ROWS = 10_000
+MAX_COLUMNS = 500
+MAX_PDF_PAGES = 50
+MAX_IMAGE_PIXELS = 50_000_000
 
 
 def ensure_dirs() -> None:

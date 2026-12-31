@@ -14,6 +14,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from config import MAX_IMAGE_PIXELS, MAX_PDF_PAGES
+from services.errors import UserError
+
+_OCR_SECONDS = 60
+
 logger = logging.getLogger(__name__)
 
 _DATE_LINE = re.compile(
@@ -65,16 +70,23 @@ def _ocr_image(image: Any) -> str:
 
     if not isinstance(image, Image.Image):
         image = Image.open(io.BytesIO(image))
-    big = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
+    pixels = image.width * image.height
+    if pixels > MAX_IMAGE_PIXELS:
+        raise UserError("A page in this PDF is too large to read.")
+    # Small scans read better at twice the size. Large ones only use more memory.
+    scale = 2 if pixels <= MAX_IMAGE_PIXELS // 4 else 1
+    big = image.resize((image.width * scale, image.height * scale), Image.Resampling.LANCZOS)
     gray = ImageOps.grayscale(big)
     gray = ImageEnhance.Contrast(gray).enhance(2.0)
     try:
-        return pytesseract.image_to_string(gray, config="--psm 6")
+        return pytesseract.image_to_string(gray, config="--psm 6", timeout=_OCR_SECONDS)
     except pytesseract.TesseractNotFoundError as exc:
         raise RuntimeError(
             "This PDF has no selectable text. Install Tesseract OCR "
             "(tesseract-ocr) to read scanned/image PDFs."
         ) from exc
+    except RuntimeError as exc:
+        raise UserError("Reading this PDF took too long.") from exc
 
 
 def _extract_native(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
@@ -84,6 +96,8 @@ def _extract_native(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
     texts: List[str] = []
     tables: List[List[List[Optional[str]]]] = []
     with pdfplumber.open(io.BytesIO(data)) as pdf:
+        if len(pdf.pages) > MAX_PDF_PAGES:
+            raise UserError(f"This PDF has too many pages. The limit is {MAX_PDF_PAGES}.")
         for page in pdf.pages:
             extracted = page.extract_text() or ""
             if extracted.strip():
@@ -408,7 +422,7 @@ def pdf_to_dataframe(data: bytes) -> pd.DataFrame:
             best = text_df
 
     if best is None or best.empty:
-        raise ValueError(
+        raise UserError(
             "Could not find a schedule in this PDF. "
             "Look for a Date column and game times."
         )

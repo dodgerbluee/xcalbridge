@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,6 +26,18 @@ def _get_sync_interval() -> int:
         return SYNC_INTERVAL_HOURS
 
 
+def _first_run(hours: int) -> datetime:
+    """When the next sync is due, counting from the last one rather than from this start."""
+    from database import list_sources
+
+    now = datetime.now(timezone.utc)
+    due = now + timedelta(hours=hours)
+    for source in list_sources():
+        if source.source_type.endswith("_url") and source.last_sync:
+            due = min(due, datetime.fromisoformat(source.last_sync) + timedelta(hours=hours))
+    return max(due, now + timedelta(minutes=1))
+
+
 def start_scheduler() -> None:
     """Start the background sync scheduler."""
     global _scheduler
@@ -32,13 +45,16 @@ def start_scheduler() -> None:
     from services.sync import sync_all_sources
 
     interval = _get_sync_interval()
-    _scheduler = BackgroundScheduler()
+    _scheduler = BackgroundScheduler(timezone=timezone.utc)
     _scheduler.add_job(
         sync_all_sources,
         trigger=IntervalTrigger(hours=interval),
         id="sync_all",
         name="Sync all calendar sources",
         replace_existing=True,
+        next_run_time=_first_run(interval),
+        max_instances=1,
+        coalesce=True,
     )
     _scheduler.start()
     logger.info("Scheduler started — syncing every %d hour(s)", interval)
@@ -51,7 +67,6 @@ def reschedule_sync(hours: int) -> None:
         logger.warning("Scheduler not running, cannot reschedule")
         return
 
-    from services.sync import sync_all_sources
 
     _scheduler.reschedule_job(
         "sync_all",

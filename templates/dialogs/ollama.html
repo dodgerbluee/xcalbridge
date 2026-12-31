@@ -1,0 +1,8 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Edit Ollama" if settings.ollama_url else "Add Ollama", "/settings/ollama", "Save Ollama", "compact", "Your own Ollama server suggests which column is which. It sees the column names and three sample rows.") %}
+{{ ui.field("ollama_url", "Address", settings.ollama_url, type="url", required=True, hint="For example http://ollama.example.com:11434", extra='inputmode="url"') }}
+{{ ui.field("ollama_model", "Model", settings.ollama_model, required=True, hint="Test the address to choose from its models.", extra='list="ollama-models"') }}
+<datalist id="ollama-models"></datalist>
+<button type="button" class="ghost" data-test-ollama>Test</button>
+<p class="test-result" role="status"></p>
+{% endcall %}
