@@ -16,6 +16,7 @@ from config import MAX_COLUMNS, MAX_ROWS, MAX_UNPACKED_SIZE
 from models import EventData
 from services.errors import UserError
 from services.excel import TOO_LARGE, read_excel
+from services.reader import read_apart
 from services.turns import Turns
 
 
@@ -167,7 +168,9 @@ def read_spreadsheet_from_bytes(data: bytes, source_type: str, wait: bool = Fals
     """Read an Excel, CSV, or PDF file from raw bytes."""
     check_file(data, source_type)
     with _turns.take(wait):
-        return _read(data, source_type)
+        if is_pdf(source_type) or is_excel(source_type):
+            return read_apart(data, source_type)
+        return _read(data, source_type)  # the row and column limits keep this short
 
 
 def _read(data: bytes, source_type: str) -> pd.DataFrame:

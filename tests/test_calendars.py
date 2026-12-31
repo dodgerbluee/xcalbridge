@@ -5,8 +5,11 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import unittest
@@ -15,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from datetime import time as clock
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from socketserver import ThreadingTCPServer
 from unittest import mock
 
@@ -29,7 +33,8 @@ import database
 from database import connect, get_setting, init_db, list_sources, update_settings
 from services import excel, fetch, ics_generator, logs, scheduler, sync, transfer, venues
 from services.errors import UserError
-from services.parser import read_spreadsheet_from_bytes
+from services.parser import _read, read_spreadsheet_from_bytes
+from services.reader import TOO_SLOW
 
 FEED = "/feeds/billy_soccer_spring_27.ics"
 
@@ -253,9 +258,8 @@ class UploadTests(AppTest):
         buffer = io.BytesIO()
         image.save(buffer, "PDF")
         self.assertEqual(len(read_spreadsheet_from_bytes(buffer.getvalue(), "pdf_upload")), 2)
-        with mock.patch("services.pdf.MAX_IMAGE_PIXELS", 1000):
-            self.assertIn("too large", self.refused(buffer.getvalue(), "pdf_upload"))
-
+        with mock.patch("services.pdf.MAX_IMAGE_PIXELS", 1000), self.assertRaisesRegex(UserError, "too large"):
+            _read(buffer.getvalue(), "pdf_upload")
 
     def test_a_huge_picture_in_a_pdf_is_refused_before_it_is_unpacked(self):
         def pdf(kind, size, **options):
@@ -268,9 +272,13 @@ class UploadTests(AppTest):
         lying = re.sub(rb"/(Width|Height) 9000", rb"/\1 90", honest)
         self.assertNotEqual(lying, honest)
         with mock.patch("PIL.ImageFile.ImageFile.load", side_effect=AssertionError("unpacked")):
-            self.assertIn("too large", self.refused(honest, "pdf_upload"))
-            with self.assertRaises(Image.DecompressionBombError):
-                read_spreadsheet_from_bytes(lying, "pdf_upload")
+            for data in (honest, lying):
+                with self.assertRaisesRegex(UserError, "too large"):
+                    _read(data, "pdf_upload")
+        # Within the limit when it is grey, but not in colour
+        buffer = io.BytesIO()
+        Image.new("RGB", (5100, 6600)).save(buffer, "PDF")
+        self.assertIn("too large", self.refused(buffer.getvalue(), "pdf_upload"))
 
     def test_one_schedule_is_read_at_a_time(self):
         running, most, gate = [], [], threading.Event()
@@ -297,6 +305,86 @@ class UploadTests(AppTest):
             self.assertEqual([job.result() for job in work if job.done()], [429] * 5)
             gate.set()
         self.assertEqual((max(most), sync_job.result()), (1, 200))
+
+
+class SlowFileTests(AppTest):
+    """With a stand-in for Tesseract, which is not installed everywhere."""
+
+    def tesseract(self, script):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        self.log = folder / "log"
+        self.log.touch()
+        (folder / "tesseract").write_text(f"#!/bin/sh\nLOG='{self.log}'\n{script}\n")
+        (folder / "tesseract").chmod(0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def pdf(self, shades, size=(40, 40)):
+        pages = [Image.new("L", size, shade) for shade in shades]
+        buffer = io.BytesIO()
+        pages[0].save(buffer, "PDF", save_all=True, append_images=pages[1:])
+        return buffer.getvalue()
+
+    def add_pdf(self, data, **changes):
+        form = {"kid_name": "Alex", "sport": "Chess", "season": "Fall", "year": "2027", "source_type": "pdf_upload", **changes}
+        return self.client.post("/api/sources", data=form, files={"file": ("a.pdf", data)})
+
+    def test_a_slow_file_is_stopped_and_the_next_calendar_syncs(self):
+        self.tesseract('while true; do echo alive >> "$LOG"; sleep .1; done')
+        self.add_calendar()
+        feed = self.client.get(FEED).text
+        with connect() as conn:  # a calendar that worked until its file was replaced
+            conn.execute("UPDATE sources SET source_type = 'pdf_upload'")
+        with mock.patch("services.reader.MAX_READ_SECONDS", 5):
+            self.client.put("/api/sources/1", files={"file": ("a.pdf", self.pdf([0]))})
+            self.client.post("/api/sources/1/sync")
+            self.assertEqual(self.add_calendar(kid_name="Sam").status_code, 200)
+            self.wait()
+        self.assertEqual((self.source(1).status, self.source(1).error_message), ("error", TOO_SLOW))
+        self.assertEqual(self.client.get(FEED).text, feed)
+        self.assertEqual(self.source(2).status, "synced")
+        # Tesseract is gone too
+        size = self.log.stat().st_size
+        self.assertGreater(size, 0)
+        time.sleep(.5)
+        self.assertEqual(self.log.stat().st_size, size)
+
+    def test_tesseract_gets_what_is_left_of_the_time(self):
+        self.tesseract("exec sleep 30")
+        with mock.patch("services.pdf.MAX_READ_SECONDS", 11), self.assertRaisesRegex(UserError, "too long"):
+            _read(self.pdf([0]), "pdf_upload")
+
+    def test_several_pages_are_read_and_a_repeated_picture_once(self):
+        self.tesseract('echo read >> "$LOG"; n=$(wc -l < "$LOG"); '
+                       'echo "09/1$((n))/2027 12:25 PM Field 1 SO S03 Away" > "$2.txt"')
+        df = read_spreadsheet_from_bytes(self.pdf([0, 50, 100, 0, 50, 0]), "pdf_upload")
+        self.assertEqual((len(df), self.log.read_text().count("read")), (3, 3))
+
+    def test_too_many_pictures(self):
+        self.tesseract('echo > "$2.txt"')
+        with mock.patch("services.pdf.MAX_PDF_PICTURES", 2), self.assertRaisesRegex(UserError, "The limit is 2"):
+            _read(self.pdf([0, 50, 100]), "pdf_upload")
+
+    def test_the_schedule_tries_slow_files_last_and_one_at_a_time(self):
+        for name, source_type in (("A", "pdf_url"), ("B", "pdf_url"), ("C", "pdf_upload"), ("D", "csv_upload")):
+            self.add_calendar(kid_name=name, source_type="csv_upload")
+            with connect() as conn:
+                conn.execute("UPDATE sources SET source_type = ? WHERE kid_name = ?", (source_type, name))
+        for number in (2, 1, 3):
+            database.update_source_status(number, "error", TOO_SLOW)
+        for expected in ([4, 2], [4, 1], [4, 2]):
+            tried = []
+
+            def fails_again(source, tried=tried):
+                tried.append(source.id)
+                if source.id != 4:
+                    database.update_source_status(source.id, "error", TOO_SLOW)
+
+            with mock.patch("services.sync.sync_source", fails_again):
+                sync.sync_all_sources()
+            self.assertEqual(tried, expected)
 
 
 class _Site(BaseHTTPRequestHandler):

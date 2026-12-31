@@ -7,10 +7,12 @@ import re
 import threading
 import unicodedata
 from datetime import datetime, timezone
+from typing import List
 
 from config import FEEDS_DIR, UPLOADS_DIR
 from models import Source
 from services.errors import UserError
+from services.reader import TOO_SLOW
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +168,14 @@ def sync_all_sources() -> None:
     """Sync every calendar. Called by the scheduler."""
     from database import list_sources
 
-    sources = [source for source in list_sources() if not keeps_edits(source)]
+    sources: List[Source] = []
+    slow: List[Source] = []
+    for source in list_sources():
+        if not keeps_edits(source):
+            (slow if source.error_message == TOO_SLOW else sources).append(source)
+    # A file that took too long goes last, and only one of them each time. An uploaded one never changes.
+    slow = [source for source in slow if source.source_type.endswith("_url")]
+    sources += sorted(slow, key=lambda source: source.updated_at)[:1]
     logger.info("Starting scheduled sync for %d calendar(s)", len(sources))
     for source in sources:
         sync_source(source)

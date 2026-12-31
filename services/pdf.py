@@ -7,17 +7,20 @@ row parser that understands Date / Game Time / Field / Opponent / Home-Away.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import pandas as pd
 
-from config import MAX_IMAGE_PIXELS, MAX_PDF_PAGES
+from config import MAX_IMAGE_PIXELS, MAX_PDF_PAGES, MAX_PDF_PICTURES, MAX_READ_SECONDS
 from services.errors import UserError
+from services.reader import TOO_SLOW
 
-_OCR_SECONDS = 60
+_PAGE_TOO_LARGE = "A page in this PDF is too large to read. Scan it at 300 dots per inch."
 _OCR_PIXELS = 16_000_000
 
 logger = logging.getLogger(__name__)
@@ -61,10 +64,10 @@ def _normalize_ocr(text: str) -> str:
 
 def _check_pixels(width: int, height: int) -> None:
     if width * height > MAX_IMAGE_PIXELS:
-        raise UserError("A page in this PDF is too large to read.")
+        raise UserError(_PAGE_TOO_LARGE)
 
 
-def _ocr_image(image: Any) -> str:
+def _ocr_image(image: Any, deadline: float) -> str:
     try:
         import pytesseract
         from PIL import Image, ImageEnhance, ImageOps
@@ -84,15 +87,20 @@ def _ocr_image(image: Any) -> str:
     image.close()
     gray = gray.resize((max(1, int(gray.width * scale)), max(1, int(gray.height * scale))), Image.Resampling.LANCZOS)
     gray = ImageEnhance.Contrast(gray).enhance(2.0)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise UserError(TOO_SLOW)
     try:
-        return pytesseract.image_to_string(gray, config="--psm 6", timeout=_OCR_SECONDS)
+        return pytesseract.image_to_string(gray, config="--psm 6", timeout=left)
     except pytesseract.TesseractNotFoundError as exc:
         raise RuntimeError(
             "This PDF has no selectable text. Install Tesseract OCR "
             "(tesseract-ocr) to read scanned/image PDFs."
         ) from exc
+    except pytesseract.TesseractError:
+        raise
     except RuntimeError as exc:
-        raise UserError("Reading this PDF took too long.") from exc
+        raise UserError(TOO_SLOW) from exc
 
 
 def _extract_native(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
@@ -114,32 +122,52 @@ def _extract_native(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
     return "\n".join(texts), tables
 
 
-def _extract_ocr(data: bytes) -> str:
+def _pictures(data: bytes) -> Iterator[bytes]:
+    """Each picture once, however often the pages show it."""
     from PIL import Image
     from pypdf import PdfReader
-    from pypdf.generic import DictionaryObject
+    from pypdf.generic import StreamObject
 
     # The file may lie about the size. Pillow refuses twice this many before it unpacks a picture.
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS // 2
 
-    reader = PdfReader(io.BytesIO(data))
-    chunks: List[str] = []
-    for page in reader.pages:
+    seen = set()
+    for page in PdfReader(io.BytesIO(data)).pages:
         for image in page.images:
-            declared = image.indirect_reference.get_object() if image.indirect_reference else None
-            if isinstance(declared, DictionaryObject):  # before anything is unpacked
-                _check_pixels(int(declared.get("/Width", 0)), int(declared.get("/Height", 0)))
-            chunks.append(_ocr_image(image.data))
-    return "\n".join(chunks)
+            stored = image.indirect_reference.get_object() if image.indirect_reference else None
+            width = height = 0
+            if isinstance(stored, StreamObject):  # before anything is unpacked
+                width, height = int(stored.get("/Width", 0)), int(stored.get("/Height", 0))
+                _check_pixels(width, height)
+            packed = stored._data if isinstance(stored, StreamObject) else image.data or b""
+            picture = (width, height, hashlib.sha256(packed).digest())
+            if picture in seen:
+                continue
+            seen.add(picture)
+            if len(seen) > MAX_PDF_PICTURES:
+                raise UserError(f"This PDF has too many pictures. The limit is {MAX_PDF_PICTURES}.")
+            yield image.data or b""
+
+
+def _extract_ocr(data: bytes, deadline: float) -> str:
+    from PIL import Image
+    from pypdf.errors import LimitReachedError
+
+    try:
+        return "\n".join(_ocr_image(picture, deadline) for picture in _pictures(data))
+    except (LimitReachedError, Image.DecompressionBombError):
+        raise UserError(_PAGE_TOO_LARGE) from None
 
 
 def extract_pdf_text(data: bytes) -> Tuple[str, List[List[List[Optional[str]]]]]:
     """Get text and tables from a PDF, OCRing when the file is image-only."""
+    # A little before the whole process is stopped, so that Tesseract is stopped in an orderly way
+    deadline = time.monotonic() + MAX_READ_SECONDS - 10
     text, tables = _extract_native(data)
     if len(text.strip()) >= 40 or tables:
         return text, tables
     logger.info("PDF has little selectable text — falling back to OCR")
-    ocr = _extract_ocr(data)
+    ocr = _extract_ocr(data, deadline)
     return ocr, tables
 
 
