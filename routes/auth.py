@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from services import accounts, invites, sso
-from services.access import COOKIE, client_address, set_attempt, set_cookie
+from services.access import COOKIE, DEVICE_COOKIE, client_address, set_attempt, set_cookie
 from services.errors import UserError
 from services.web import done, render
 
@@ -29,7 +29,7 @@ def _signed_in(request: Request, user: accounts.User, goto: str) -> Response:
     response = JSONResponse(done(goto=goto))
     if request.state.session:
         accounts.end_session(request.state.session.token_hash)
-    set_cookie(request, response, accounts.start_session(user))
+    set_cookie(request, response, user)
     return response
 
 
@@ -74,7 +74,7 @@ def sign_in(
     password: str = Form(""),
     next: str = Form("/"),
 ) -> Response:
-    user = accounts.authenticate(username, password, client_address(request))
+    user = accounts.authenticate(username, password, client_address(request), request.cookies.get(DEVICE_COOKIE, ""))
     return _signed_in(request, user, _local_page(next))
 
 
@@ -105,7 +105,7 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
     attempt = sso.read_attempt(request.cookies.get(sso.COOKIE, ""))
     linking = bool(attempt.get("link"))
     page = "/settings/account" if linking else "/sign-in"
-    provider, token = sso.active_provider(), ""
+    provider, user = sso.active_provider(), None
     try:
         if not provider:
             raise sso.SsoError("It is off.")
@@ -116,7 +116,7 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
                 raise sso.SsoError("The person who asked to connect is not signed in any more.")
             page += "?sso=connected" if sso.link(provider, claims, request.state.user.id) else "?sso=used"
         else:
-            token = accounts.start_session(sso.sign_in(provider, claims))
+            user = sso.sign_in(provider, claims)
             page = _local_page(attempt["next"])
     except sso.SsoError as exc:
         logger.warning("Single sign-on failed: %s", exc)
@@ -127,10 +127,10 @@ def finish_sso(request: Request, state: str = "", code: str = "", error: str = "
         page += "?sso=disabled"
     response = RedirectResponse(page, status_code=303)
     response.delete_cookie(sso.COOKIE, path=sso.COOKIE_PATH)
-    if token:
+    if user:
         if request.state.session:
             accounts.end_session(request.state.session.token_hash)
-        set_cookie(request, response, token)
+        set_cookie(request, response, user)
     return response
 
 

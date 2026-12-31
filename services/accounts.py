@@ -26,6 +26,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from database import connect
 from services.errors import UserError
 
+MAX_USERNAME = 64
 MIN_PASSWORD = 10
 MAX_PASSWORD = 1024
 IDLE_SECONDS = 12 * 3600
@@ -369,16 +370,18 @@ def _keys(username: str, address: str) -> List[_Key]:
         address = str(network)
     except ValueError:
         pass
-    return [("account", f"{username.strip().lower()[:64]}|{address}"), ("address", address)]
+    return [("account", f"{username.strip().lower()[:MAX_USERNAME]}|{address}"), ("address", address)]
 
 
 @contextmanager
-def _attempt(username: str, address: str) -> Iterator[None]:
+def _attempt(username: str, address: str, device: str = "") -> Iterator[None]:
     """Count a password check before it runs, so guesses sent together cannot slip past the limit.
 
     Leaving normally means the password was right. An AccountError means it was wrong.
     """
-    keys = _keys(username, address)
+    # Someone else at the same address, such as behind the same proxy, can use up its guesses.
+    # A browser that signed in to this account before has its own, so they cannot keep its owner out.
+    keys = [("account", f"device|{device}")] if device else _keys(username, address)
     with _attempts:
         _refuse_if_limited(keys)  # before taking a place in the queue
     with _place_in_queue():
@@ -423,10 +426,23 @@ def _refuse_if_limited(keys: List[_Key]) -> Dict[_Key, int]:
 _NOBODY = _hasher.hash(secrets.token_hex())
 
 
-def authenticate(username: str, password: str, address: str) -> User:
-    with _attempt(username, address):
-        with connect() as conn:
-            row = conn.execute(_PEOPLE + "WHERE users.username = ?", (username.strip(),)).fetchone()
+def _device_mark(device: str, user_id: int) -> str:
+    return hmac.new(_request_secret(), f"device|{device}|{user_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def device_cookie(user: User) -> str:
+    """Shows that this browser signed in to this account before. It lets nobody in by itself."""
+    device = secrets.token_hex(16)
+    return f"{device}.{_device_mark(device, user.id)}"
+
+
+def authenticate(username: str, password: str, address: str, device_cookie: str = "") -> User:
+    username = username.strip()
+    with connect() as conn:
+        row = conn.execute(_PEOPLE + "WHERE users.username = ?", (username[:MAX_USERNAME + 1],)).fetchone()
+    device, _, mark = device_cookie.partition(".")
+    known = bool(row) and hmac.compare_digest(mark.encode(), _device_mark(device, row["id"]).encode())
+    with _attempt(username, address, device if known else ""):
         correct = _matches((row and row["password_hash"]) or _NOBODY, password)
         if not row or not correct or row["disabled"]:
             raise AccountError("That username and password don't match.")

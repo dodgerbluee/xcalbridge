@@ -23,6 +23,7 @@ from services.errors import UserError
 logger = logging.getLogger(__name__)
 
 COOKIE = "xcalbridge_session"
+DEVICE_COOKIE = "xcalbridge_device"
 
 # Calendar apps fetch feeds without signing in. That must never change.
 _PUBLIC_PREFIXES = ("/feeds/", "/static/")
@@ -74,8 +75,11 @@ def is_https(request: Request) -> bool:
     return (forwarded or request.url.scheme) == "https"
 
 
-def set_cookie(request: Request, response: Response, token: str) -> None:
-    response.set_cookie(COOKIE, token, max_age=accounts.MAX_SECONDS, path="/",
+def set_cookie(request: Request, response: Response, user: accounts.User) -> None:
+    """Sign the browser in, and remember that it belongs to this person."""
+    response.set_cookie(COOKIE, accounts.start_session(user), max_age=accounts.MAX_SECONDS, path="/",
+                        httponly=True, samesite="lax", secure=is_https(request))
+    response.set_cookie(DEVICE_COOKIE, accounts.device_cookie(user), max_age=365 * 24 * 3600, path="/sign-in",
                         httponly=True, samesite="lax", secure=is_https(request))
 
 
@@ -202,8 +206,13 @@ def require_admin_account(request: Request) -> None:
         raise HTTPException(403, "Only an instance admin can do that.")
 
 
+# What anyone may send without signing in is a short form
+_SMALL_FORMS = ("/sign-in", "/sign-out", "/setup", _INVITES)
+_SMALL = 64 * 1024
+
+
 class BodyLimit:
-    """Stop reading a request once it is larger than any file this app accepts."""
+    """Stop reading a request once it is larger than any file or form this app accepts there."""
 
     def __init__(self, app: ASGIApp, limit: int = MAX_UPLOAD_SIZE + 5 * 1024 * 1024) -> None:
         self.app, self.limit = app, limit
@@ -212,10 +221,12 @@ class BodyLimit:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        refusal = JSONResponse(
-            {"detail": f"That file is too large. The limit is {MAX_UPLOAD_SIZE // 1024 // 1024} MB."}, status_code=413)
+        small = scope["path"].startswith(_SMALL_FORMS)
+        limit = _SMALL if small else self.limit
+        refusal = JSONResponse({"detail": "That is too long." if small else (
+            f"That file is too large. The limit is {MAX_UPLOAD_SIZE // 1024 // 1024} MB.")}, status_code=413)
         declared = dict(scope["headers"]).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.limit:
+        if declared.isdigit() and int(declared) > limit:
             await refusal(scope, receive, send)
             return
         size, refused = 0, False
@@ -224,13 +235,13 @@ class BodyLimit:
             nonlocal size
             message = await receive()
             size += len(message.get("body", b""))
-            if size > self.limit:
+            if size > limit:
                 raise HTTPException(413)
             return message
 
         async def explained_send(message: Message) -> None:
             nonlocal refused
-            if size <= self.limit:
+            if size <= limit:
                 await send(message)
             elif not refused:
                 refused = True
