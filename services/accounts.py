@@ -260,7 +260,7 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
     `confirmed` says that the admin gave their own password, which a new password or a new admin needs.
     """
     if password and not confirmed:
-        raise AccountError("Enter your own current password.", "current_password")
+        raise AccountError("Enter your current password.", "current_password")
     name, username, clean_email = _check_profile(name, username, email)
     hashed = _hash(check_password(password)) if password else None
     try:
@@ -269,7 +269,7 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
             if not row:
                 raise AccountError("That user no longer exists.")
             if is_admin and not row["is_admin"] and not confirmed:
-                raise AccountError("Enter your own current password.", "current_password")
+                raise AccountError("Enter your current password.", "current_password")
             conn.execute(
                 "UPDATE users SET name=?, username=?, email=?, is_admin=?, disabled=?, "
                 "password_hash=COALESCE(?, password_hash) WHERE id=?",
@@ -300,59 +300,61 @@ def disconnect_sso(user_id: int) -> None:
         conn.execute("DELETE FROM identities WHERE user_id = ?", (user_id,))
 
 
-def confirm_password(user_id: int, password: str) -> None:
+NO_PASSWORD = "Your account has no password to confirm this with. Ask an admin to set one."
+
+
+def confirm_password(user: User, password: str, session: Session) -> None:
     """Ask whoever is signed in for their password again. Call this outside a transaction, because it may wait.
 
-    It has its own count, so guesses on the sign-in page do not get in the way here.
+    Wrong ones count for this session only, so a stolen one cannot use up what its owner has elsewhere.
+    An account without a password is refused, never waved through.
     """
-    with _attempt([("account", f"session|{user_id}")]):
+    if not user.has_password:
+        raise AccountError(NO_PASSWORD, "current_password")
+    if not password:
+        raise AccountError("Enter your current password.", "current_password")
+    with _attempt([("account", f"session|{session.token_hash}")]):
         with connect() as conn:
-            row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user.id,)).fetchone()
         if not row or not _matches(row["password_hash"], password):
             raise AccountError("That is not your current password.", "current_password")
 
 
-def confirm_admin(user: User, password: str) -> None:
+def confirm_admin(user: User, password: str, session: Session) -> None:
     """Before an admin hands out access: a stolen session alone must not be enough to make a lasting admin."""
     if not user.has_password:
         raise AccountError("Your account has no password to confirm this with. Ask another instance admin to set one, "
                            "or run the reset-password command on the server.", "current_password")
-    if not password:
-        raise AccountError("Enter your own current password.", "current_password")
-    confirm_password(user.id, password)
+    confirm_password(user, password, session)
 
 
 def update_profile(user: User, name: str, username: str, email: str,
-                   current_password: str, keep_session: str) -> None:
+                   current_password: str, session: Session) -> None:
     name, username, clean_email = _check_profile(name, username, email)
     changed = (user.username, user.email) != (username, clean_email)
-    if changed and user.has_password:
-        confirm_password(user.id, current_password)
+    if changed:
+        confirm_password(user, current_password, session)
     try:
         with connect(immediate=True) as conn:
             if changed:
-                conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user.id, keep_session))
+                conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user.id, session.token_hash))
             conn.execute("UPDATE users SET name=?, username=?, email=? WHERE id=?",
                          (name, username, clean_email, user.id))
     except sqlite3.IntegrityError:
         raise AccountError("That username is taken.", "username") from None
 
 
-def change_password(user_id: int, current_password: str, password: str, keep_session: str) -> None:
+def change_password(user: User, current_password: str, password: str, session: Session) -> None:
     check_password(password, "new_password")
-    confirm_password(user_id, current_password)
+    confirm_password(user, current_password, session)
     hashed = _hash(password)
     with connect(immediate=True) as conn:
-        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hashed, user_id))
-        conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user_id, keep_session))
+        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hashed, user.id))
+        conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user.id, session.token_hash))
 
 
-def delete_own_account(user: User, current_password: str, typed_username: str = "") -> None:
-    """Asks for the password, or for the username where there is no password."""
-    if user.has_password:
-        confirm_password(user.id, current_password)
-    elif typed_username.strip().lower() != user.username.lower():
-        raise AccountError("That is not your username.", "typed_username")
+def delete_own_account(user: User, current_password: str, session: Session) -> None:
+    confirm_password(user, current_password, session)
     with connect(immediate=True) as conn:
         _block_identity(conn, user.id)
         conn.execute("DELETE FROM users WHERE id = ?", (user.id,))

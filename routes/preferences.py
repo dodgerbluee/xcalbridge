@@ -183,9 +183,11 @@ def _me(request: Request) -> accounts.User:
 
 @router.get("/account/{form}")
 def account_dialog(request: Request, form: str) -> Response:
-    _me(request)
+    me = _me(request)
     if form not in ("profile", "password", "avatar", "sso", "delete"):
         raise HTTPException(404, "There is no such page.")
+    if form in ("password", "sso", "delete") and not me.has_password:
+        raise UserError(accounts.NO_PASSWORD)
     return render(request, f"dialogs/{form}.html", provider=sso.get_provider())
 
 
@@ -198,7 +200,7 @@ def save_profile(
     current_password: str = Form(""),
 ) -> Dict[str, str]:
     accounts.update_profile(_me(request), name, username, email, current_password,
-                            request.state.session.token_hash)
+                            request.state.session)
     return done("Profile saved")
 
 
@@ -211,17 +213,15 @@ def save_password(
 ) -> Response:
     if new_password != confirm_password:
         raise accounts.AccountError("The two passwords don't match.", "confirm_password")
-    accounts.change_password(_me(request).id, current_password, new_password, request.state.session.token_hash)
+    accounts.change_password(_me(request), current_password, new_password, request.state.session)
     response = JSONResponse(done("Password changed. Your other devices are signed out"))
     set_device_cookie(request, response, _me(request))
     return response
 
 
 @router.post("/account/delete")
-def delete_account(
-    request: Request, current_password: str = Form(""), typed_username: str = Form("")
-) -> Response:
-    accounts.delete_own_account(_me(request), current_password, typed_username)
+def delete_account(request: Request, current_password: str = Form("")) -> Response:
+    accounts.delete_own_account(_me(request), current_password, request.state.session)
     response = JSONResponse(done(goto="/sign-in"))
     response.delete_cookie(COOKIE, path="/")
     return response
@@ -247,7 +247,7 @@ def connect_sso(request: Request, current_password: str = Form("")) -> Response:
         raise UserError("Single sign-on is off.")
     if me.connected:
         raise UserError("This account is already connected.")
-    accounts.confirm_password(me.id, current_password)
+    accounts.confirm_password(me, current_password, request.state.session)
     return set_attempt(request, provider, link_session=request.state.session.token_hash)
 
 

@@ -295,9 +295,34 @@ class SsoTests(AppTest):
         accounts.update_user(account.id, "", account.username, "", "", True, False, confirmed=True)
         self.assertEqual(self.send("DELETE", "/admin/users/1").status_code, 400)
         self.go(person)
-        self.assertEqual(self.send("POST", "/settings/account/delete", person, data={"typed_username": "x"}).status_code, 400)
-        answer = self.send("POST", "/settings/account/delete", person, data={"typed_username": account.username})
-        self.assertEqual(answer.status_code, 200, answer.text)
+        # Nothing to confirm with, so nothing that needs it: never skipped
+        nobody = {"username": account.username, "name": "New name"}
+        with connect() as conn:
+            before = [tuple(row) for row in conn.execute("SELECT * FROM users")]
+        with mock.patch("services.accounts._matches", side_effect=AssertionError("checked")):
+            for path, data in (("profile", {**nobody, "username": "other"}), ("profile", {**nobody, "email": "a@example.com"}),
+                               ("password", {"new_password": PASSWORD, "confirm_password": PASSWORD}),
+                               ("delete", {}), ("delete", {"typed_username": account.username})):
+                for given in ("", PASSWORD):
+                    answer = self.send("POST", f"/settings/account/{path}", person, data={**data, "current_password": given})
+                    self.assertEqual(answer.status_code, 400, path)
+                    self.assertIn("Ask an admin to set one", answer.json()["detail"])
+            with connect() as conn:
+                self.assertEqual([tuple(row) for row in conn.execute("SELECT * FROM users")], before)
+            self.assertEqual(self.send("POST", "/settings/account/profile", person, data=nobody).status_code, 200)
+            self.assertEqual(accounts.get_user(account.id).name, "New name")
+            # The same for connecting, if the identity was removed
+            with connect() as conn:
+                conn.execute("DELETE FROM identities")
+            answer = self.send("POST", "/settings/account/sso", person, data={"current_password": PASSWORD})
+            self.assertIn("Ask an admin to set one", answer.json()["detail"])
+        page = person.get("/settings/account").text
+        self.assertNotIn('data-dialog="/settings/account/sso"', page)
+        self.assertIn("ask an admin to set one", page)
+        self.assertNotIn('id="delete-account"', person.get("/settings/data").text)
+        self.assertEqual(person.get("/settings/account/profile").text.count("readonly"), 2)
+        for form in ("password", "sso", "delete"):
+            self.assertEqual(person.get(f"/settings/account/{form}").status_code, 400)
 
     def test_disabled_and_deleted_people_stay_out(self):
         self.set_up(auto_join="true")

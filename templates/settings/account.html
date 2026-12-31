@@ -25,7 +25,7 @@
     <button type="button" class="ghost" id="change-password" data-dialog="/settings/account/password">Change password</button>
     {% endcall %}
     {% else %}
-    {% call ui.row("Password", "You sign in with single sign-on and have no password. An admin can set one for you.") %}{% endcall %}
+    {% call ui.row("Password", "You sign in with single sign-on and have no password. To change your username or email, or to delete your account, ask an admin to set one first.") %}{% endcall %}
     {% endif %}
     {% if user.connected %}
     {% call ui.row("Single sign-on", "You can also sign in with " ~ (provider.name if provider else "your provider, once an admin turns it on again") ~ "." if user.has_password else "It is your only way in. Ask an admin to set a password before you disconnect it.", badge="Connected", good=True) %}
@@ -35,8 +35,8 @@
     {% endif %}
     {% endcall %}
     {% elif provider and provider.enabled %}
-    {% call ui.row("Single sign-on", "Sign in with " ~ provider.name ~ " as well as your password.", badge="Not connected") %}
-    <button type="button" class="ghost" id="sso-link" data-dialog="/settings/account/sso">Connect</button>
+    {% call ui.row("Single sign-on", "Sign in with " ~ provider.name ~ " as well as your password." if user.has_password else "Ask an admin to set a password before you connect it.", badge="Not connected") %}
+    {% if user.has_password %}<button type="button" class="ghost" id="sso-link" data-dialog="/settings/account/sso">Connect</button>{% endif %}
     {% endcall %}
     {% endif %}
     {% call ui.row("This device", "Signed in until " ~ session.ends_at|when ~ ", or longer while you use the app.") %}
