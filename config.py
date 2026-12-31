@@ -57,7 +57,11 @@ MAX_UNPACKED_SIZE = 200 * 1024 * 1024
 MAX_ROWS = 10_000
 MAX_COLUMNS = 500
 MAX_PDF_PAGES = 50
-MAX_IMAGE_PIXELS = 35_000_000  # a letter page at 600 dots per inch
+MAX_PDF_PICTURES = 200  # different ones
+# A letter page at 600 dots per inch in grey. In colour, pypdf stops at 75 MB of 4 bytes each,
+# which is 18 million pixels, or about 440 dots per inch.
+MAX_IMAGE_PIXELS = 35_000_000
+MAX_READ_SECONDS = 150  # for one whole file
 
 
 def ensure_dirs() -> None:
