@@ -18,7 +18,7 @@
     <button type="button" id="add-calendar" data-dialog="/sources/new/form">{{ icon("plus") }}Add calendar</button>
 </div>
 {% if sources %}
-<ul class="list">
+<ul class="list compact">
     {% for source in sources %}
     <li class="row">
         <span class="tile">{{ icon("calendar-days") }}</span>
@@ -26,9 +26,9 @@
             <h2><a href="/sources/{{ source.id }}/events">{{ source.name }}</a> {{ ui.status(source) }} {{ ui.shared(source) }}</h2>
             <p>{{ source_types.get(source.source_type, source.source_type) }} · {{ counts[source.id] }} event{{ "" if counts[source.id] == 1 else "s" }} · Last synced {{ source.last_sync|when }}</p>
             {{ ui.problem(source) }}
-            {{ ui.feed_address(source) }}
         </div>
         <div class="row-control">
+            {{ ui.copy_feed(source) }}
             {{ ui.actions(source, user) }}
         </div>
     </li>
