@@ -661,6 +661,19 @@ class FailedUpgradeTests(AppTest):
         self.assertFalse(partial.exists())
         self.assertTrue(self.copy.exists())
 
+    def test_a_damaged_copy_stops_the_upgrade(self):
+        def damage(handle):
+            os.pwrite(handle, b"\xff" * 4096, 4096)
+
+        with mock.patch("database.os.fsync", side_effect=damage), self.assertRaisesRegex(RuntimeError, "damaged"):
+            init_db()
+        self.assertEqual([path.name for path in self.data.glob("*.before-*")], [])
+        with database.connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+        init_db()
+        self.assertEqual(self.source().slug, "old_league")
+        self.assertTrue(self.copy.exists())
+
 
 class BackgroundTests(AppTest):
     def test_a_restart_does_not_postpone_the_schedule(self):

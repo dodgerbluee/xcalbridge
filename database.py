@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set
 from zoneinfo import ZoneInfo
 
@@ -229,8 +230,24 @@ def _back_up(target: int) -> None:
     # Only a complete copy that is safely on the disk gets the real name
     with open(partial, "rb+") as f:
         os.fsync(f.fileno())
+    _check_copy(partial)
     os.replace(partial, copy)
     logger.info("Saved a copy of the database as %s", copy.name)
+
+
+def _check_copy(path: Path) -> None:
+    """Going back to the copy must work, so the upgrade does not start with one that is damaged."""
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        found = conn.execute("PRAGMA integrity_check(1)").fetchone()[0]
+    except sqlite3.DatabaseError as exc:
+        found = str(exc)
+    finally:
+        conn.close()
+    if found != "ok":
+        path.unlink()
+        raise RuntimeError(f"The copy of the database from before the upgrade is damaged ({found}), so nothing was "
+                           "upgraded. Check the disk of the data folder, then start the app again.")
 
 
 def _check_default_timezone(existing: bool) -> None:
