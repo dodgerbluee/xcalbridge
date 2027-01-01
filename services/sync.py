@@ -137,9 +137,10 @@ def _sync(source: Source) -> None:
     except UserError as exc:
         logger.warning("Could not sync calendar %d: %s", source.id, exc, extra=shown(f"Could not sync calendar {source.id}"))
         update_source_status(source.id, "error", error_message=str(exc))
-    except Exception as exc:
+    except Exception:
         logger.exception("Could not sync calendar %d", source.id)
-        update_source_status(source.id, "error", error_message=f"Something went wrong: {exc}")
+        update_source_status(source.id, "error",
+                             error_message="Something went wrong. The details are in the server log.")
 
 
 def keeps_edits(source: Source) -> bool:

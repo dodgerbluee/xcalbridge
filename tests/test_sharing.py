@@ -20,6 +20,7 @@ from config import DATA_DIR, FEEDS_DIR
 from database import connect, get_source, init_db, list_sources
 from routes import admin, api, auth, feeds, preferences, ui
 from services import accounts, logs, sync
+from services.errors import UserError
 
 MODULES = (admin, api, auth, feeds, preferences, ui)
 ROUTES = [route for module in MODULES for route in module.router.routes if isinstance(route, APIRoute)]
@@ -90,9 +91,10 @@ class PrivateTests(SharingTest):
         self.wait()
         with connect() as conn:
             conn.execute("UPDATE sources SET source_type = 'csv_url', source_url = ? WHERE id = 1", (LINK,))
-        with mock.patch("services.sync._read_schedule", side_effect=ValueError(f"Billy played the Lions: {LINK}")):
-            self.send("POST", "/api/sources/1/sync")
-            self.wait()
+        for problem in (ValueError, UserError):  # only the second is for its owner to read
+            with mock.patch("services.sync._read_schedule", side_effect=problem(f"Billy played the Lions: {LINK}")):
+                self.send("POST", "/api/sources/1/sync")
+                self.wait()
         self.assertIn("Lions", self.robin.get("/").text)
         pages = [route.path for route in ROUTES if "GET" in route.methods and "{" not in route.path]
         self.assertGreater(len(pages), 15)

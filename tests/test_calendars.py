@@ -86,6 +86,16 @@ class FeedTests(AppTest):
         self.assertEqual(self.client.get(FEED).status_code, 404)
 
 
+class FailedSyncTests(AppTest):
+    def test_an_unexpected_error_is_in_the_log_and_not_on_the_page(self):
+        with mock.patch("services.ics_generator.build_ics", side_effect=RuntimeError("/data/private/path")):
+            self.add_calendar()
+        self.assertEqual((self.source().status, self.source().error_message),
+                         ("error", "Something went wrong. The details are in the server log."))
+        self.assertNotIn("private/path", self.client.get("/").text)
+        self.assertEqual(logs.recent("errors")[0]["message"], "Could not sync calendar 1 (RuntimeError)")
+
+
 class EditedEventTests(AppTest):
     form = {"kid_name": "Billy", "sport": "Soccer", "season": "Spring", "year": "2027", "source_type": "csv_upload"}
     edited = json.dumps([{"event_name": "Moved game", "date": "2027-03-06", "start_time": "09:00", "end_time": None}])
