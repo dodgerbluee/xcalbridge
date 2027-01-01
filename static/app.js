@@ -552,7 +552,8 @@ function setUpLogs() {
             list.replaceChildren(...entries.map(entry => make('li', {},
                 make('time', { dateTime: entry.time, textContent: new Date(entry.time).toLocaleString() }), ' ',
                 make('span', { className: entry.number >= 40 ? 'badge bad' : 'badge', textContent: entry.level[0].toUpperCase() + entry.level.slice(1) }), ' ',
-                make('span', { textContent: entry.message }))));
+                make('span', { textContent: entry.message }),
+                make('span', { className: 'muted', textContent: entry.user && ` · ${entry.user}` }))));
             if (!entries.length) list.append(make('li', { textContent: 'Nothing here yet.' }));
         } catch (error) {
             shown = '';

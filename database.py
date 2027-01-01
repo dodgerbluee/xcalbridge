@@ -347,6 +347,7 @@ def create_source(data: SourceCreate, slug: str, upload_filename: Optional[str] 
         source_id = cur.lastrowid
     created = get_source(source_id or 0)
     assert created is not None
+    logger.info("Calendar %d was added", created.id)
     return created
 
 
@@ -386,12 +387,14 @@ def update_source(source_id: int, data: SourceUpdate, upload_filename: Optional[
             (name, source_type, source_url, uf, mapping_json, kid_name, sport,
              season, year, duration, events_json, now, source_id),
         )
+    logger.info("Calendar %d was changed", source_id)
     return get_source(source_id)
 
 
 def delete_source(source_id: int) -> bool:
     with _get_conn() as conn:
         cur = conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+    logger.info("Calendar %d was deleted", source_id)
     return cur.rowcount > 0
 
 

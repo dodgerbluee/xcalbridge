@@ -84,6 +84,7 @@ def sign_in(
 def sign_out(request: Request) -> Response:
     if request.state.session:
         accounts.end_session(request.state.session.token_hash)
+        logger.info("%s signed out", request.state.user.username)
     response = JSONResponse(done(goto="/sign-in"))
     response.delete_cookie(COOKIE, path="/")
     return response

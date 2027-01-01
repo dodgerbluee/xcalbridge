@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import secrets
 from typing import BinaryIO, Optional
 
@@ -11,6 +12,8 @@ from PIL import Image, ImageOps
 from database import connect
 from services.errors import UserError
 from services.turns import Turns
+
+logger = logging.getLogger(__name__)
 
 SIZE = 256
 # The page crops the picture and sends 256 by 256 pixels. This leaves room for scripts.
@@ -48,6 +51,7 @@ def save(user_id: int, file: BinaryIO) -> None:
     with connect() as conn:
         conn.execute("INSERT OR REPLACE INTO avatars (user_id, image, version) VALUES (?, ?, ?)",
                      (user_id, image, secrets.token_hex(4)))
+    logger.info("A profile picture was changed")
 
 
 def load(user_id: int) -> Optional[bytes]:
@@ -59,3 +63,4 @@ def load(user_id: int) -> Optional[bytes]:
 def remove(user_id: int) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM avatars WHERE user_id = ?", (user_id,))
+    logger.info("A profile picture was removed")

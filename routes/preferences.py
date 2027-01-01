@@ -162,6 +162,7 @@ def save_ollama(ollama_url: str = Form(""), ollama_model: str = Form("")) -> Dic
         raise UserError("Enter the name of a model.", "ollama_model")
     update_settings({"ollama_url": url, "ollama_model": model})
     ai.last_error = ""
+    logger.info("Ollama settings changed")
     return done("Ollama saved")
 
 
@@ -169,6 +170,7 @@ def save_ollama(ollama_url: str = Form(""), ollama_model: str = Form("")) -> Dic
 def remove_ollama() -> Dict[str, str]:
     update_settings({"ollama_url": ""})
     ai.last_error = ""
+    logger.info("Ollama removed")
     return done("Ollama removed")
 
 

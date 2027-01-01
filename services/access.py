@@ -6,6 +6,7 @@ import base64
 import binascii
 import ipaddress
 import logging
+import time
 from typing import Awaitable, Callable, Optional, Set, Tuple
 from urllib.parse import quote
 
@@ -17,7 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import config
 from config import MAX_UPLOAD_SIZE
 from database import get_setting
-from services import accounts, sso
+from services import accounts, logs, sso
 from services.errors import UserError
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,29 @@ def _check(request: Request) -> Optional[Response]:
     return None
 
 
+_refusals: Set[Tuple[str, ...]] = set()
+_refusals_since = 0.0
+_MOST_REFUSALS = 30
+
+
+def _log_refusal(request: Request, status: int) -> None:
+    """Once a minute for the same request, and a few in all, so nobody can push the rest out of Admin > Logs."""
+    global _refusals_since
+    if _refusals_since < time.monotonic() - 60:
+        _refusals_since = time.monotonic()
+        _refusals.clear()
+    path = quote(request.url.path)[:200]
+    if path.startswith(_INVITES):
+        path = _INVITES + "…"  # the rest lets someone in
+    refusal = (logs.acting_user.get(), client_address(request), request.method, path, str(status))
+    if refusal in _refusals or len(_refusals) >= _MOST_REFUSALS:
+        return
+    _refusals.add(refusal)
+    logger.warning("Refused %s %s from %s with %d", request.method, path, client_address(request), status)
+    if len(_refusals) == _MOST_REFUSALS:
+        logger.warning("Many requests are refused. The next ones are left out for a minute.")
+
+
 async def access_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -184,8 +208,11 @@ async def access_middleware(
     refusal = None
     if not path.startswith(_PUBLIC_PREFIXES):
         await run_in_threadpool(_identify, request)
+        logs.acting_user.set(request.state.user.username if request.state.user else "")
         refusal = await run_in_threadpool(_check, request)
     response = refusal or await call_next(request)
+    if response.status_code in (401, 403, 429) and not path.startswith(_PUBLIC_PREFIXES):
+        _log_refusal(request, response.status_code)
     for name, value in _HEADERS.items():
         # The API reference page loads its viewer from elsewhere
         if name != "Content-Security-Policy" or path not in ("/docs", "/redoc"):

@@ -92,6 +92,10 @@ docker exec -it xcalbridge python manage.py reset-password USERNAME
 
 The first command shows who has an account and who is an admin. The second sets a new password and lets that person in again, even if the account was disabled.
 
+### Logs
+
+**Admin > Logs** shows sign-ins, changes, refused requests and errors since the app started, with who caused them. What is in a schedule stays out of it. The container writes the same and more to its own log, as one line of JSON each.
+
 ### Reverse proxy
 
 Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.

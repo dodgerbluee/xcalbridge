@@ -21,12 +21,6 @@ from services.errors import UserError
 from services.scheduler import start_scheduler, stop_scheduler
 from services.web import render
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
 logs.install()
 logger = logging.getLogger(__name__)
 
