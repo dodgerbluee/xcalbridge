@@ -56,9 +56,11 @@ class BrowserTest(unittest.TestCase):
             time.sleep(.05)
         update_settings({"address_lookup": "0"})  # no test may reach the internet
 
-    def open(self, username: str = "", path: str = "/", size=DESKTOP, theme: Literal["light", "dark"] = "light") -> Page:
+    def open(self, username: str = "", path: str = "/", size=DESKTOP, theme: Literal["light", "dark"] = "light",
+             touch: bool = False) -> Page:
         """A browser of its own, signed in when a username is given."""
-        context = self.browser.new_context(base_url=self.site, viewport=size, color_scheme=theme)
+        context = self.browser.new_context(base_url=self.site, viewport=size, color_scheme=theme,
+                                           has_touch=touch, is_mobile=touch)
         context.set_default_timeout(10_000)
         self.addCleanup(context.close)
         page = context.new_page()
