@@ -19,6 +19,22 @@ logger = logging.getLogger(__name__)
 
 # One calendar at a time, whether a person or the schedule started it.
 _busy = threading.Lock()
+_stopping = threading.Event()
+# Docker gives the app 10 seconds before it stops it by force
+_FINISH_SECONDS = 8
+
+
+def allow_syncs() -> None:
+    _stopping.clear()
+
+
+def finish_syncs() -> None:
+    """Let the calendar that is being synced finish, and begin no other. Those are synced after the next start."""
+    _stopping.set()
+    if _busy.acquire(timeout=_FINISH_SECONDS):
+        _busy.release()
+    else:
+        logger.warning("Stopped in the middle of a sync. That calendar keeps the feed it had.")
 
 
 def publish_events(source: Source, events: list) -> None:
@@ -68,7 +84,7 @@ def sync_source(source: Source) -> None:
     with _busy:
         # It may have been changed or deleted while this waited its turn.
         current = get_source(source.id)
-        if current:
+        if current and not _stopping.is_set():
             _sync(current)
 
 
@@ -137,9 +153,10 @@ def _sync(source: Source) -> None:
     except UserError as exc:
         logger.warning("Could not sync calendar %d: %s", source.id, exc, extra=shown(f"Could not sync calendar {source.id}"))
         update_source_status(source.id, "error", error_message=str(exc))
-    except Exception as exc:
+    except Exception:
         logger.exception("Could not sync calendar %d", source.id)
-        update_source_status(source.id, "error", error_message=f"Something went wrong: {exc}")
+        update_source_status(source.id, "error",
+                             error_message="Something went wrong. The details are in the server log.")
 
 
 def keeps_edits(source: Source) -> bool:
@@ -178,6 +195,8 @@ def sync_all_sources() -> None:
     sources += sorted(slow, key=lambda source: source.updated_at)[:1]
     logger.info("Starting scheduled sync")
     for source in sources:
+        if _stopping.is_set():
+            return
         sync_source(source)
     logger.info("Scheduled sync complete")
 

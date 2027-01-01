@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from typing import List, Optional
 
 from database import connect
 from services.accounts import AccountError
+
+logger = logging.getLogger(__name__)
 
 DAYS = 7
 # An invite counts for nothing once the admin who made it is not an admin any more
@@ -52,6 +55,7 @@ def create(note: str, is_admin: bool, created_by: int) -> str:
             "INSERT INTO invites (token_hash, note, is_admin, created_by, expires_at) VALUES (?, ?, ?, ?, ?)",
             (_hash(token), note, int(is_admin), created_by,
              (datetime.now(timezone.utc) + timedelta(days=DAYS)).isoformat()))
+    logger.info("An invite was made%s", " for an instance admin" if is_admin else "")
     return token
 
 
@@ -79,3 +83,4 @@ def use(conn: sqlite3.Connection, token: str) -> bool:
 def revoke(invite_id: int) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM invites WHERE id = ?", (invite_id,))
+    logger.info("An invite was revoked")

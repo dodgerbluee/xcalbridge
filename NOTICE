@@ -3,6 +3,7 @@ Required Notice: Copyright (c) 2026 dodgerbluee (https://github.com/dodgerbluee/
 Bundled third-party files keep their own licences:
 
 - Pico CSS 2.1.1 (static/vendor/pico.min.css): licenses/pico-css.txt
+- Swagger UI 5.36.0 (static/vendor/swagger-ui-bundle.js, static/vendor/swagger-ui.css): licenses/swagger-ui.txt
 - Lucide icons (templates/icons.html, static/icon.svg): licenses/lucide.txt
 - Figtree font (static/fonts/): licenses/figtree.txt
 - Radix colour scales (static/tokens.css): licenses/radix-themes.txt

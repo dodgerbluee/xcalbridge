@@ -42,8 +42,9 @@ def start_scheduler() -> None:
     """Start the background sync scheduler."""
     global _scheduler
 
-    from services.sync import sync_all_sources
+    from services.sync import allow_syncs, sync_all_sources
 
+    allow_syncs()
     interval = _get_sync_interval()
     _scheduler = BackgroundScheduler(timezone=timezone.utc)
     _scheduler.add_job(
@@ -76,9 +77,13 @@ def reschedule_sync(hours: int) -> None:
 
 
 def stop_scheduler() -> None:
-    """Shut down the scheduler gracefully."""
+    """Start no more syncs, and wait for the one that runs."""
     global _scheduler
+
+    from services.sync import finish_syncs
+
     if _scheduler and _scheduler.running:
         _scheduler.shutdown(wait=False)
         logger.info("Scheduler stopped")
         _scheduler = None
+    finish_syncs()

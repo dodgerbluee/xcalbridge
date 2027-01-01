@@ -10,3 +10,4 @@ data/
 .DS_Store
 .env*
 tests/
+browser_tests/

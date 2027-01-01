@@ -120,7 +120,7 @@ class SsoTests(AppTest):
         self.assertEqual(self.back(self.client, asked), "/settings/account?sso=connected")
 
     def last_warning(self):
-        return logs.recent("warnings")[0]["message"]
+        return next(entry["message"] for entry in logs.recent("warnings") if not entry["message"].startswith("Refused "))
 
     def is_in(self, client):
         return client.get("/api/sources").status_code == 200

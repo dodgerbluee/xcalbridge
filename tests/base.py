@@ -15,7 +15,7 @@ import database
 import main
 from config import DATA_DIR
 from database import get_source, update_settings
-from services import accounts, sso, sync
+from services import access, accounts, sso, sync
 
 PASSWORD = "correct horse battery"
 CSV = b"Date,Time,Opponent,Location\n03/05/2027,18:00,Lions,Memorial Stadium\n03/12/2027,10:00,Bears,Memorial Stadium\n"
@@ -31,6 +31,7 @@ class AppTest(unittest.TestCase):
             shutil.rmtree(child) if child.is_dir() else child.unlink()
         accounts._secret = b""
         accounts._failures.clear()
+        access._refusals.clear()
         sso._found.clear()
         self.data = DATA_DIR
         client = TestClient(main.app)

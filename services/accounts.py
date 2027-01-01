@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -26,6 +27,8 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 from database import connect
 from services.errors import UserError
+
+logger = logging.getLogger(__name__)
 
 MAX_USERNAME = 64
 MIN_PASSWORD = 10
@@ -237,6 +240,8 @@ def create_user(name: str, username: str, email: str, password: str,
         raise AccountError("That username is taken.", "username") from None
     user = get_user(user_id or 0)
     assert user is not None
+    logger.info("User %s was added%s%s", username, " with an invite" if invite else "",
+                ", as an instance admin" if user.is_admin else "")
     return user
 
 
@@ -285,6 +290,14 @@ def update_user(user_id: int, name: str, username: str, email: str, password: st
                 conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user_id, keep_session))
     except sqlite3.IntegrityError:
         raise AccountError("That username is taken.", "username") from None
+    changes = [words for changed, words in (
+        (row["username"] != username, f"the username is now {username}"),
+        ((row["name"], row["email"]) != (name, clean_email), "new name or email"),
+        (bool(hashed), "new password"),
+        (bool(row["is_admin"]) != is_admin, "now an instance admin" if is_admin else "no longer an instance admin"),
+        (bool(row["disabled"]) != disabled, "disabled" if disabled else "enabled"),
+    ) if changed]
+    logger.info("User %s was changed: %s", row["username"], ", ".join(changes) or "nothing new")
 
 
 def owns_calendars(user_id: int) -> bool:
@@ -292,13 +305,14 @@ def owns_calendars(user_id: int) -> bool:
         return conn.execute("SELECT 1 FROM sources WHERE owner_id = ? LIMIT 1", (user_id,)).fetchone() is not None
 
 
-def _delete(conn: sqlite3.Connection, user_id: int, problem: str) -> None:
-    """Never with their calendars, which people subscribe to."""
+def _delete(conn: sqlite3.Connection, user_id: int, problem: str) -> str:
+    """Never with their calendars, which people subscribe to. Returns the username."""
     if conn.execute("SELECT 1 FROM sources WHERE owner_id = ? LIMIT 1", (user_id,)).fetchone():
         raise AccountError(problem, "new_owner")
     _block_identity(conn, user_id)
-    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    row = conn.execute("DELETE FROM users WHERE id = ? RETURNING username", (user_id,)).fetchone()
     _keep_an_admin(conn)
+    return row["username"] if row else "?"
 
 
 def delete_user(user_id: int, new_owner: int = 0) -> None:
@@ -314,15 +328,17 @@ def delete_user(user_id: int, new_owner: int = 0) -> None:
             conn.execute("DELETE FROM shares WHERE user_id = ? AND source_id IN "
                          "(SELECT id FROM sources WHERE owner_id = ?)", (new_owner, user_id))
             conn.execute("UPDATE sources SET owner_id = ? WHERE owner_id = ?", (new_owner, user_id))
-        _delete(conn, user_id, "This person still has calendars. Choose who gets them first.")
+        username = _delete(conn, user_id, "This person still has calendars. Choose who gets them first.")
+    logger.info("User %s was deleted%s", username, ", and someone else got the calendars" if new_owner else "")
 
 
 def disconnect_sso(user_id: int) -> None:
     with connect(immediate=True) as conn:
-        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = conn.execute("SELECT username, password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
         if not row or not row["password_hash"]:
             raise AccountError("Single sign-on is the only way into this account. Set a password first.")
         conn.execute("DELETE FROM identities WHERE user_id = ?", (user_id,))
+    logger.info("Single sign-on was disconnected from %s", row["username"])
 
 
 NO_PASSWORD = "Your account has no password to confirm this with. Ask an admin to set one."
@@ -342,6 +358,7 @@ def confirm_password(user: User, password: str, session: Session) -> None:
         with connect() as conn:
             row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user.id,)).fetchone()
         if not row or not _matches(row["password_hash"], password):
+            logger.warning("%s entered a wrong current password", user.username)
             raise AccountError("That is not your current password.", "current_password")
 
 
@@ -367,6 +384,8 @@ def update_profile(user: User, name: str, username: str, email: str,
                          (name, username, clean_email, user.id))
     except sqlite3.IntegrityError:
         raise AccountError("That username is taken.", "username") from None
+    logger.info("The profile of %s was changed%s", user.username,
+                f": the username is now {username}" if username != user.username else "")
 
 
 def change_password(user: User, current_password: str, password: str, session: Session) -> None:
@@ -376,13 +395,15 @@ def change_password(user: User, current_password: str, password: str, session: S
     with connect(immediate=True) as conn:
         conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hashed, user.id))
         conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (user.id, session.token_hash))
+    logger.info("%s has a new password", user.username)
 
 
 def delete_own_account(user: User, current_password: str, session: Session) -> None:
     confirm_password(user, current_password, session)
     with connect(immediate=True) as conn:
-        _delete(conn, user.id, "You still have calendars. Delete them first, or ask an admin to delete your account "
-                               "and give them to someone else.")
+        username = _delete(conn, user.id, "You still have calendars. Delete them first, or ask an admin to delete your account "
+                                          "and give them to someone else.")
+    logger.info("%s deleted their own account", username)
 
 
 def reset_password(username: str, password: str) -> None:
@@ -527,6 +548,9 @@ def authenticate(username: str, password: str, address: str, device_cookie: str 
     with _attempt(keys):
         correct = _matches((row and row["password_hash"]) or _NOBODY, password)
         if not row or not correct or row["disabled"]:
+            # What was typed stays out when nobody has that name: people enter their password there by mistake
+            logger.warning("Sign-in refused from %s: %s", address, "unknown username" if not row else
+                           f"wrong password for {row['username']}" if not correct else f"{row['username']} is disabled")
             raise AccountError("That username and password don't match.")
         if rehash and _hasher.check_needs_rehash(row["password_hash"]):
             with _slots:
@@ -546,6 +570,7 @@ def start_session(user: User) -> str:
                      (_hash_token(token), user.id, now, now))
         conn.execute("UPDATE users SET last_sign_in=? WHERE id=?",
                      (datetime.now(timezone.utc).isoformat(), user.id))
+    logger.info("%s signed in", user.username)
     return token
 
 

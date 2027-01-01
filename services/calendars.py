@@ -108,3 +108,4 @@ def share(source: Source, owner: accounts.User, username: str, can_edit: bool, c
 def leave(source: Source, user: accounts.User) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM shares WHERE source_id = ? AND user_id = ?", (source.id, user.id))
+    logger.info("The sharing of calendar %d changed", source.id)

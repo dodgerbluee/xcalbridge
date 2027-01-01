@@ -86,6 +86,16 @@ class FeedTests(AppTest):
         self.assertEqual(self.client.get(FEED).status_code, 404)
 
 
+class FailedSyncTests(AppTest):
+    def test_an_unexpected_error_is_in_the_log_and_not_on_the_page(self):
+        with mock.patch("services.ics_generator.build_ics", side_effect=RuntimeError("/data/private/path")):
+            self.add_calendar()
+        self.assertEqual((self.source().status, self.source().error_message),
+                         ("error", "Something went wrong. The details are in the server log."))
+        self.assertNotIn("private/path", self.client.get("/").text)
+        self.assertEqual(logs.recent("errors")[0]["message"], "Could not sync calendar 1 (RuntimeError)")
+
+
 class EditedEventTests(AppTest):
     form = {"kid_name": "Billy", "sport": "Soccer", "season": "Spring", "year": "2027", "source_type": "csv_upload"}
     edited = json.dumps([{"event_name": "Moved game", "date": "2027-03-06", "start_time": "09:00", "end_time": None}])
@@ -125,9 +135,21 @@ class PageTests(AppTest):
         self.add_calendar()
         for path in ("/", "/sources/new", "/sources/new/form", "/sources/1/edit", "/sources/1/form",
                      "/sources/1/events", "/settings", "/settings/integrations", "/settings/appearance",
-                     "/settings/account", "/settings/data", "/settings/nonsense", "/setup", "/docs"):
+                     "/settings/account", "/settings/data", "/settings/nonsense", "/setup", "/docs", "/redoc"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.assertEqual(self.client.get("/sources/99/events").status_code, 404)
+
+    def test_nothing_is_loaded_from_another_website(self):
+        for path in ("/", "/sign-in", "/docs"):
+            page = self.client.get(path)
+            self.assertEqual(re.findall(r'(?:src|href)="(?:https?:)?//(?!github\.com/dodgerbluee)[^"]*', page.text), [], path)
+            self.assertIn("default-src 'self'", page.headers["content-security-policy"], path)
+
+    def test_browsers_keep_files_until_they_change(self):
+        address = re.search(r'src="(/static/app\.js\?v=\w+)"', self.client.get("/").text).group(1)
+        self.assertEqual(self.client.get(address).headers["cache-control"], "public, max-age=31536000, immutable")
+        for other in ("/static/app.js", "/static/app.js?v=old", "/static/missing.js"):
+            self.assertNotIn("immutable", self.client.get(other).headers.get("cache-control", ""), other)
 
     def test_uploaded_text_is_escaped(self):
         page = self.send("POST", "/preview", data={"source_type": "csv_upload"},
@@ -660,6 +682,53 @@ class FailedUpgradeTests(AppTest):
         init_db()
         self.assertFalse(partial.exists())
         self.assertTrue(self.copy.exists())
+
+    def test_a_damaged_copy_stops_the_upgrade(self):
+        def damage(handle):
+            os.pwrite(handle, b"\xff" * 4096, 4096)
+
+        with mock.patch("database.os.fsync", side_effect=damage), self.assertRaisesRegex(RuntimeError, "damaged"):
+            init_db()
+        self.assertEqual([path.name for path in self.data.glob("*.before-*")], [])
+        with database.connect() as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+        init_db()
+        self.assertEqual(self.source().slug, "old_league")
+        self.assertTrue(self.copy.exists())
+
+
+class StopTests(AppTest):
+    def test_the_running_sync_finishes_and_no_other_begins(self):
+        self.add_calendar()
+        self.add_calendar(kid_name="Alex")
+        reading, gate, read = threading.Event(), threading.Event(), []
+
+        def slowly(source):
+            read.append(source.id)
+            reading.set()
+            gate.wait(10)
+            raise UserError("Finished")
+
+        with mock.patch("services.sync._read_schedule", side_effect=slowly):
+            syncs = threading.Thread(target=sync.sync_all_sources)
+            syncs.start()
+            self.assertTrue(reading.wait(10))
+            self.client.post("/api/sources/1/sync")
+            stop = threading.Thread(target=scheduler.stop_scheduler)
+            stop.start()
+            stop.join(.3)
+            self.assertTrue(stop.is_alive(), "It did not wait")
+            gate.set()
+            stop.join(10)
+            syncs.join(10)
+            self.wait()
+        self.assertEqual(len(read), 1)
+        self.assertEqual(self.source(read[0]).error_message, "Finished")
+
+    def test_it_does_not_wait_for_ever(self):
+        with mock.patch("services.sync._FINISH_SECONDS", .1), sync._busy:
+            scheduler.stop_scheduler()
+        self.assertIn("middle of a sync", logs.recent("warnings")[0]["message"])
 
 
 class BackgroundTests(AppTest):

@@ -8,9 +8,10 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from config import VERSION, ensure_dirs
 from database import connect, init_db
@@ -19,14 +20,8 @@ from services import accounts, logs, venues
 from services.access import BodyLimit, access_middleware
 from services.errors import UserError
 from services.scheduler import start_scheduler, stop_scheduler
-from services.web import render
+from services.web import STATIC_VERSION, render
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
 logs.install()
 logger = logging.getLogger(__name__)
 
@@ -48,18 +43,31 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Shutting down")
 
 
+class Static(StaticFiles):
+    """Pages link to a file with the version of all files, so a browser can keep that one for good."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        # A new font gets a new name, as the style sheet cannot add the version
+        if scope["query_string"] == f"v={STATIC_VERSION}".encode() or path.startswith("fonts/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 app = FastAPI(
     title="xCalBridge",
     description="Convert sports schedules to ICS calendar feeds",
     version=VERSION,
     lifespan=lifespan,
+    docs_url=None,  # FastAPI's own pages load their viewer from another website
+    redoc_url=None,
 )
 
 app.middleware("http")(access_middleware)
 app.add_middleware(BodyLimit)
 
 # Mount static files
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", Static(directory="static"), name="static")
 
 # Include routers
 app.include_router(api.router)
@@ -75,6 +83,16 @@ def health() -> dict:
     with connect() as conn:
         conn.execute("SELECT 1 FROM sources LIMIT 1")
     return {"status": "ok", "version": VERSION}
+
+
+@app.get("/docs", include_in_schema=False)
+def api_reference(request: Request) -> Response:
+    return render(request, "docs.html")
+
+
+@app.get("/redoc", include_in_schema=False)
+def other_api_reference() -> Response:
+    return RedirectResponse("/docs", status_code=303)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

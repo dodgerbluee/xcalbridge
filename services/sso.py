@@ -401,6 +401,7 @@ def link(provider: Provider, claims: Claims, user_id: int) -> bool:
         conn.execute("INSERT OR REPLACE INTO identities (issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)",
                      (*who, user_id, _now()))
         conn.execute("DELETE FROM blocked_identities WHERE issuer = ? AND subject = ?", who)
+    logger.info("Single sign-on was connected")
     return True
 
 

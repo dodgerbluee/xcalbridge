@@ -32,7 +32,6 @@
                     {% endif %}
                 </button>
                 <div class="menu-items" id="menu-items" hidden>
-                    {% if user %}<p class="menu-who"><strong>{{ user.username }}</strong></p>{% endif %}
                     <button type="button" data-theme-toggle><span class="when-light">{{ icon("moon") }}Dark mode</span><span class="when-dark">{{ icon("sun") }}Light mode</span></button>
                     <a href="/settings">{{ icon("settings") }}Settings</a>
                     {% if user and user.is_admin %}<a href="/admin">{{ icon("shield") }}Admin</a>{% endif %}
@@ -54,6 +53,7 @@
     <main class="container" id="page" tabindex="-1">
         {% block content %}{% endblock %}
     </main>
+    <template id="close-button"><button type="button" class="icon-button" data-close aria-label="Close">{{ icon("x") }}</button></template>
     <div class="toasts" id="toasts" aria-live="polite"></div>
     <div class="toasts" id="alerts" aria-live="assertive"></div>
 </body>

@@ -6,6 +6,7 @@ import base64
 import binascii
 import ipaddress
 import logging
+import time
 from typing import Awaitable, Callable, Optional, Set, Tuple
 from urllib.parse import quote
 
@@ -17,7 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import config
 from config import MAX_UPLOAD_SIZE
 from database import get_setting
-from services import accounts, sso
+from services import accounts, logs, sso
 from services.errors import UserError
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,26 @@ def _refuse(request: Request, status: int, message: str, page: str = "") -> Resp
     return JSONResponse({"detail": message}, status_code=status)
 
 
+def _bare(address: str) -> str:
+    """Host and port, without the port that http or https implies."""
+    scheme, _, host = address.strip().lower().rpartition("://")
+    return host.removesuffix({"http": ":80", "https": ":443"}.get(scheme, ":"))
+
+
+def _opened_elsewhere(request: Request) -> bool:
+    """Whether the browser names another address for the page than the one this request went to.
+
+    Browsers leave Sec-Fetch-Site out without HTTPS. With it, they already did this comparison themselves,
+    also when a proxy changed the Host header.
+    """
+    origin = request.headers.get("origin")
+    if origin is None or request.headers.get("sec-fetch-site") == "same-origin":
+        return False
+    scheme = origin.partition("://")[0]
+    hosts = [request.headers.get("host", ""), request.headers.get("x-forwarded-host", "").split(",")[0]]
+    return _bare(origin) not in [_bare(f"{scheme}://{host}") for host in hosts if host.strip()]
+
+
 def _check(request: Request) -> Optional[Response]:
     """Return the refusal, or nothing when the request may go on."""
     state, path = request.state, request.url.path
@@ -163,6 +184,9 @@ def _check(request: Request) -> Optional[Response]:
         from_browser = site is not None or "origin" in request.headers
         if site in ("cross-site", "same-site"):
             return _refuse(request, 403, "This request came from another website.")
+        if _opened_elsewhere(request):
+            return _refuse(request, 403, "This page was opened at another address than the app received. If a proxy "
+                                         "is in between, let it pass on the Host header.")
         if (from_browser or state.session) and not accounts.valid_request_token(
             state.session, request.headers.get("x-csrf-token", "")
         ):
@@ -177,6 +201,29 @@ def _check(request: Request) -> Optional[Response]:
     return None
 
 
+_refusals: Set[Tuple[str, ...]] = set()
+_refusals_since = 0.0
+_MOST_REFUSALS = 30
+
+
+def _log_refusal(request: Request, status: int) -> None:
+    """Once a minute for the same request, and a few in all, so nobody can push the rest out of Admin > Logs."""
+    global _refusals_since
+    if _refusals_since < time.monotonic() - 60:
+        _refusals_since = time.monotonic()
+        _refusals.clear()
+    path = quote(request.url.path)[:200]
+    if path.startswith(_INVITES):
+        path = _INVITES + "…"  # the rest lets someone in
+    refusal = (logs.acting_user.get(), client_address(request), request.method, path, str(status))
+    if refusal in _refusals or len(_refusals) >= _MOST_REFUSALS:
+        return
+    _refusals.add(refusal)
+    logger.warning("Refused %s %s from %s with %d", request.method, path, client_address(request), status)
+    if len(_refusals) == _MOST_REFUSALS:
+        logger.warning("Many requests are refused. The next ones are left out for a minute.")
+
+
 async def access_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -184,12 +231,13 @@ async def access_middleware(
     refusal = None
     if not path.startswith(_PUBLIC_PREFIXES):
         await run_in_threadpool(_identify, request)
+        logs.acting_user.set(request.state.user.username if request.state.user else "")
         refusal = await run_in_threadpool(_check, request)
     response = refusal or await call_next(request)
+    if response.status_code in (401, 403, 429) and not path.startswith(_PUBLIC_PREFIXES):
+        _log_refusal(request, response.status_code)
     for name, value in _HEADERS.items():
-        # The API reference page loads its viewer from elsewhere
-        if name != "Content-Security-Policy" or path not in ("/docs", "/redoc"):
-            response.headers.setdefault(name, value)
+        response.headers.setdefault(name, value)
     if not path.startswith(_PUBLIC_PREFIXES):
         response.headers.setdefault("Cache-Control", "no-store")
     return response

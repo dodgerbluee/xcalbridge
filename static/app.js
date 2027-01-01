@@ -84,7 +84,7 @@ async function finish(result, focusId) {
 // ---------------------------------------------------------------------------
 
 function values(form) {
-    return $$('input, select', form)
+    return $$('input, select, textarea', form)
         .filter(input => input.name !== 'events_json')
         .map(input => input.type === 'file' ? [...input.files].map(file => file.name + file.size).join()
             : input.type === 'checkbox' ? input.checked : input.value)
@@ -153,6 +153,8 @@ const fetchPart = url => send(url, { method: 'GET' });
 
 let questions = 0;
 
+const closeButton = () => document.importNode($('#close-button').content, true);
+
 function ask(title, text, action, cancel = 'Cancel', run) {
     return new Promise(resolve => {
         const titleId = `question-${++questions}`;
@@ -162,7 +164,7 @@ function ask(title, text, action, cancel = 'Cancel', run) {
         const no = make('button', { type: 'button', className: 'ghost', textContent: cancel });
         no.dataset.close = '';
         const card = make('article', { className: 'dialog compact' },
-            make('header', {}, make('h2', { id: titleId, textContent: title })),
+            make('header', {}, make('h2', { id: titleId, textContent: title }), closeButton()),
             make('div', { className: 'dialog-body' }, make('p', { textContent: text })),
             make('footer', {}, error, make('div', { className: 'dialog-actions' }, no, yes)));
         const dialog = show(card, document.activeElement);
@@ -280,7 +282,7 @@ function showLink({ path, title, text }, openerId) {
     button.dataset.copy = address;
     button.dataset.copied = 'Link copied';
     const card = make('article', { className: 'dialog compact' },
-        make('header', {}, make('h2', { id: 'link-title', textContent: title })),
+        make('header', {}, make('h2', { id: 'link-title', textContent: title }), closeButton()),
         make('div', { className: 'dialog-body' }, make('p', { textContent: text }), make('code', { id: 'new-link', textContent: address })),
         make('footer', {}, make('div', { className: 'dialog-actions' }, close, button)));
     show(card, document.getElementById(openerId));
@@ -536,6 +538,7 @@ async function copy(text, done = 'Feed address copied') {
 }
 
 let logTimer;
+const NO_ENTRIES = { all: 'Nothing', warnings: 'No warnings', errors: 'No errors' };
 
 function setUpLogs() {
     clearInterval(logTimer);
@@ -552,8 +555,9 @@ function setUpLogs() {
             list.replaceChildren(...entries.map(entry => make('li', {},
                 make('time', { dateTime: entry.time, textContent: new Date(entry.time).toLocaleString() }), ' ',
                 make('span', { className: entry.number >= 40 ? 'badge bad' : 'badge', textContent: entry.level[0].toUpperCase() + entry.level.slice(1) }), ' ',
-                make('span', { textContent: entry.message }))));
-            if (!entries.length) list.append(make('li', { textContent: 'Nothing here yet.' }));
+                make('span', { textContent: entry.message }),
+                make('span', { className: 'muted', textContent: entry.user && ` · ${entry.user}` }))));
+            if (!entries.length) list.append(make('li', { textContent: `${NO_ENTRIES[filter.value]} since the app started.` }));
         } catch (error) {
             shown = '';
             const retry = make('button', { type: 'button', className: 'ghost', textContent: 'Retry' });
@@ -562,7 +566,7 @@ function setUpLogs() {
         }
         list.setAttribute('aria-busy', 'false');
     };
-    const start = () => { load(); logTimer = setInterval(load, 3000); };
+    const start = () => { load(); logTimer = setInterval(load, 2000); };
     filter.addEventListener('change', load);
     pause.addEventListener('click', () => {
         const paused = pause.getAttribute('aria-pressed') !== 'true';

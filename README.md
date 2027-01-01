@@ -60,7 +60,7 @@ volumes:
   xcalbridge-data:
 ```
 
-`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
+`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, an admin changes them under **Settings > Calendars**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
 
 ## First run
 
@@ -92,9 +92,13 @@ docker exec -it xcalbridge python manage.py reset-password USERNAME
 
 The first command shows who has an account and who is an admin. The second sets a new password and lets that person in again, even if the account was disabled.
 
+### Logs
+
+**Admin > Logs** shows sign-ins, changes, refused requests and errors since the app started, with who caused them. What is in a schedule stays out of it. The container writes the same and more to its own log, as one line of JSON each.
+
 ### Reverse proxy
 
-Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
+Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS. Let it also pass on the `Host` header, or set `X-Forwarded-Host`: the app compares it with the address in the browser, and refuses changes from any other.
 
 The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account in the last 90 days, with its current password, has its own limit, so a stranger cannot keep its owner out. Such browsers share 30 wrong passwords per account. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
 
@@ -138,7 +142,7 @@ All calendars go to the admin who was added first and is not disabled. Others se
 - To create the admin, enter the setup code from the log: `docker logs xcalbridge 2>&1 | grep "setup code"`. Someone who can only open the page cannot take over the app and lock you out.
 - If you ever cannot sign in, `docker exec xcalbridge python manage.py list-users` shows the accounts, and `docker exec -it xcalbridge python manage.py reset-password USERNAME` sets a new password.
 - Once an admin exists, scripts that call `/api` must send that username and password as HTTP Basic sign-in.
-- The app no longer runs as root. On start, the container gives user 10001 ownership of everything in `/data`, so use a folder that holds nothing else. `/data`, `/data/feeds` and `/data/uploads` may be links to other mounted folders. No other link is followed. If the storage does not allow a new owner, the app keeps running as root and says so in its log.
+- The app no longer runs as root. On start, the container gives user 10001 the app's own files in `/data` that belong to root, and leaves everything else in that folder as it is. `/data`, `/data/feeds` and `/data/uploads` may be links to other mounted folders. No other link is followed. If user 10001 still cannot use one of those files, for example because it belongs to someone else, the app keeps running as root and says so in its log.
 - A container with `cap_drop: ALL` cannot change owners. It works with a new folder and with one from an earlier version. If the folder was already handed over, the app does not start and its log says why. Add `user: "10001:10001"` to the service. Do not add it before the first start with a new folder, unless user 10001 may write there.
 - Schedule links no longer go through a proxy set with `HTTPS_PROXY` or `HTTP_PROXY`, because the app checks each address itself before it connects.
 
@@ -153,6 +157,8 @@ All calendars go to the admin who was added first and is not disabled. Others se
 | `DELETE` | `/api/sources/{id}`      | Delete a calendar  |
 | `POST`   | `/api/sources/{id}/sync` | Sync a calendar    |
 | `GET`    | `/healthz`               | Health and version, open to everyone |
+
+The app's own page at `/docs` lists every address with its fields.
 
 ```bash
 curl -u USERNAME:PASSWORD http://localhost:8080/api/sources
@@ -169,6 +175,11 @@ uvicorn main:app --port 8080 --reload
 ruff check .
 mypy main.py manage.py tests
 python -m unittest discover -s tests
+
+# The pages in a real browser
+pip install -r requirements-browser.txt
+playwright install chromium
+python -m unittest discover -s browser_tests -t .
 ```
 
 It is a FastAPI app with server-rendered pages, a small script in `static/app.js` and SQLite. Build an image that shows a release number with `docker build --build-arg VERSION=1.2.3 .`; without it, the menu shows `dev`.

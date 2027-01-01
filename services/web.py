@@ -43,11 +43,12 @@ def _when(value: Optional[str]) -> str:
     return f"{moment.day} {moment:%b %Y, %H:%M}"
 
 
+STATIC_VERSION = _static_version()
 templates = Jinja2Templates(directory="templates")
 templates.env.globals.update(
     version=VERSION,
     source_url=SOURCE_URL,
-    static_version=_static_version(),
+    static_version=STATIC_VERSION,
     source_types=SOURCE_TYPES,
     min_password=accounts.MIN_PASSWORD,
 )

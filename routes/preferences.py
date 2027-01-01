@@ -14,7 +14,7 @@ from database import get_all_settings, update_settings
 from models import EVENT_DURATION_OPTIONS
 from services import accounts, ai, avatars, calendars, sso, transfer, venues
 from services.errors import UserError
-from services.access import COOKIE, require_admin, set_attempt, set_device_cookie
+from services.access import COOKIE, is_admin, require_admin, set_attempt, set_device_cookie
 from services.scheduler import reschedule_sync
 from services.sources import read_upload
 from services.sync import rewrite_feeds
@@ -41,15 +41,14 @@ def with_current(options: List[Tuple[int, str]], current: int, unit: str) -> Lis
 
 
 def _tabs(request: Request) -> List[Tuple[str, str]]:
-    tabs = [("calendars", "Calendars")]
-    if not request.state.accounts or request.state.user.is_admin:
-        tabs.append(("integrations", "Integrations"))
-    return tabs + [("appearance", "Appearance"), ("account", "Account"), ("data", "Your data")]
+    # The first two hold for everyone who uses this installation
+    shared = [("calendars", "Calendars"), ("integrations", "Integrations")] if is_admin(request) else []
+    return shared + [("appearance", "Appearance"), ("account", "Account"), ("data", "Your data")]
 
 
 @router.get("")
-def settings_home() -> Response:
-    return RedirectResponse("/settings/calendars", status_code=303)
+def settings_home(request: Request) -> Response:
+    return RedirectResponse(f"/settings/{_tabs(request)[0][0]}", status_code=303)
 
 
 @router.get("/export")
@@ -80,7 +79,7 @@ def import_calendars(request: Request, file: UploadFile = File(...)) -> Dict[str
 def settings_page(request: Request, tab: str) -> Response:
     tabs = _tabs(request)
     if tab not in dict(tabs):
-        return RedirectResponse("/settings/calendars", status_code=303)
+        return settings_home(request)
     settings = get_all_settings()
     return render(
         request, f"settings/{tab}.html", tabs=tabs, tab=tab, settings=settings,
@@ -109,22 +108,18 @@ def _zone(value: str) -> str:
     return value
 
 
-_ANYONE = {
+_OPTIONS = {
     "timezone": _zone,
     "sync_interval_hours": lambda value: _number(value, 1, 8760),
     "default_event_duration_minutes": lambda value: _number(value, 15, 1440),
-}
-_ADMINS = {
     "allow_private_links": lambda value: _number(value, 0, 1),
     "address_lookup": lambda value: _number(value, 0, 1),
 }
 
 
-@router.post("/option/{key}")
-def save_option(request: Request, tasks: BackgroundTasks, key: str, value: str = Form("")) -> Dict[str, str]:
-    if key in _ADMINS:
-        require_admin(request)
-    check = _ADMINS.get(key) or _ANYONE.get(key)
+@router.post("/option/{key}", dependencies=[Depends(require_admin)])
+def save_option(tasks: BackgroundTasks, key: str, value: str = Form("")) -> Dict[str, str]:
+    check = _OPTIONS.get(key)
     if not check:
         raise HTTPException(404, "There is no such setting.")
     update_settings({key: check(value)})
@@ -162,6 +157,7 @@ def save_ollama(ollama_url: str = Form(""), ollama_model: str = Form("")) -> Dic
         raise UserError("Enter the name of a model.", "ollama_model")
     update_settings({"ollama_url": url, "ollama_model": model})
     ai.last_error = ""
+    logger.info("Ollama settings changed")
     return done("Ollama saved")
 
 
@@ -169,6 +165,7 @@ def save_ollama(ollama_url: str = Form(""), ollama_model: str = Form("")) -> Dic
 def remove_ollama() -> Dict[str, str]:
     update_settings({"ollama_url": ""})
     ai.last_error = ""
+    logger.info("Ollama removed")
     return done("Ollama removed")
 
 
