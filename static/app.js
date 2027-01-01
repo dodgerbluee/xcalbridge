@@ -171,8 +171,14 @@ function setUpProvider(dialog) {
     $('.dialog-body', dialog).scrollTop = 0; // step 1 is the start, though its first field is further down
 }
 
-function tellTest(result, text, bad = false) {
+function tellTest(result, text, bad = false, good = false) {
     result.textContent = text;
+    if (good) {
+        const badge = document.createElement('span');
+        badge.className = 'badge good';
+        badge.textContent = text;
+        result.replaceChildren(badge);
+    }
     result.classList.toggle('error-text', bad);
     result.classList.toggle('muted', !bad);
 }
@@ -492,7 +498,7 @@ async function testProvider(button) {
     }
     restore();
     button.focus();
-    if (form) tellTest(result, works ? 'It works' : reason, works === false);
+    if (form) tellTest(result, works ? 'It works' : reason, works === false, works === true);
     else toast(works ? `${button.dataset.name} works` : `${button.dataset.name}: ${reason}`, works === false);
 }
 
