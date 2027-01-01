@@ -23,13 +23,11 @@
         {% for minutes, label in durations %}<option value="{{ minutes }}" {% if minutes|string == settings.default_event_duration_minutes %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     {% endcall %}
-    {% if admin %}
     {% call ui.row("Known places", "The street addresses of parks and gyms you play at. They are used before OpenStreetMap.", badge=places|length if places else "") %}
     <button type="button" class="ghost" id="places-edit" data-dialog="/settings/places/edit">Edit</button>
     {% endcall %}
     {% call ui.row("Links to your own network", "Allow schedule links that point to this server or another device at home. Turn it off if you only use links on the internet.") %}
     <input type="checkbox" role="switch" aria-label="Links to your own network" id="private-links" data-option="allow_private_links" {% if settings.allow_private_links == "1" %}checked{% endif %}>
     {% endcall %}
-    {% endif %}
 </section>
 {% endblock %}

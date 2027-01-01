@@ -589,12 +589,17 @@ class PeopleTests(AppTest):
     def test_a_user_is_refused_admin_work(self):
         self.assertEqual(self.sam.get("/admin/users").status_code, 403)
         self.assertEqual(self.sam.get("/admin/logs/entries").status_code, 403)
-        self.assertEqual(self.sam.get("/settings/integrations").url.path, "/settings/calendars")
+        for path in ("/settings", "/settings/calendars", "/settings/integrations", "/settings/nonsense"):
+            page = self.sam.get(path)
+            self.assertEqual(page.url.path, "/settings/appearance", path)
+            self.assertNotIn("/settings/calendars", page.text)
         for method, path in [("POST", "/admin/users"), ("POST", "/admin/users/1"), ("DELETE", "/admin/users/1"),
                              ("POST", "/settings/ollama"), ("DELETE", "/settings/ollama"), ("POST", "/api/test-ollama"),
-                             ("POST", "/settings/option/allow_private_links"), ("POST", "/settings/option/address_lookup")]:
+                             *(("POST", f"/settings/option/{key}") for key in (
+                                 "allow_private_links", "address_lookup", "timezone", "sync_interval_hours",
+                                 "default_event_duration_minutes", "nonsense"))]:
             self.assertEqual(self.send(method, path, self.sam).status_code, 403, path)
-        self.assertEqual(self.send("POST", "/settings/option/timezone", self.sam, data={"value": "UTC"}).status_code, 200)
+        self.assertEqual(self.send("POST", "/settings/option/timezone", data={"value": "UTC"}).status_code, 200)
 
     def test_disable_reset_and_role_change_end_sessions(self):
         for change in ({"disabled": "true"}, {}, {"password": "another long one", "current_password": PASSWORD},

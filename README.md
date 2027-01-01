@@ -60,7 +60,7 @@ volumes:
   xcalbridge-data:
 ```
 
-`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, change them in **Settings**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
+`TIMEZONE` and `SYNC_INTERVAL_HOURS` set the starting values on the first run. After that, an admin changes them under **Settings > Calendars**. `DATA_DIR` moves the data folder. `TRUSTED_PROXIES` is explained under [Reverse proxy](#reverse-proxy).
 
 ## First run
 
