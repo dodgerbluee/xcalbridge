@@ -124,6 +124,7 @@ class SingleSignOnTests(BrowserTest):
             dialog.get_by_label("Client secret").fill(secret)
             dialog.get_by_role("button", name="Test").click()
             expect(dialog.locator(".test-result")).to_contain_text(result)
+        expect(dialog.locator(".test-result .badge.good")).to_have_text("It works")
         switch, password = dialog.get_by_role("switch", name=re.compile("^On")), dialog.get_by_label("Your current password")
         expect(password).to_be_hidden()
         switch.uncheck()
