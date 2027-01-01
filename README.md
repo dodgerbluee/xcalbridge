@@ -98,7 +98,7 @@ The first command shows who has an account and who is an admin. The second sets 
 
 ### Reverse proxy
 
-Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS.
+Let the proxy set `X-Forwarded-Proto`, so the sign-in cookie is only sent over HTTPS. Let it also pass on the `Host` header, or set `X-Forwarded-Host`: the app compares it with the address in the browser, and refuses changes from any other.
 
 The app slows down password guessing: 10 wrong passwords for one account from one address, or 100 from one address for any accounts, block that address for 15 minutes. Three passwords are checked at a time and 20 more wait; beyond that the answer is `429`. A browser that signed in to an account in the last 90 days, with its current password, has its own limit, so a stranger cannot keep its owner out. Such browsers share 30 wrong passwords per account. Behind a proxy, everyone seems to come from the proxy's address. Set `TRUSTED_PROXIES` to that address, so the app uses the visitor's own address from `X-Forwarded-For`:
 

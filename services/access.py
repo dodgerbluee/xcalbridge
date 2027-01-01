@@ -152,6 +152,26 @@ def _refuse(request: Request, status: int, message: str, page: str = "") -> Resp
     return JSONResponse({"detail": message}, status_code=status)
 
 
+def _bare(address: str) -> str:
+    """Host and port, without the port that http or https implies."""
+    scheme, _, host = address.strip().lower().rpartition("://")
+    return host.removesuffix({"http": ":80", "https": ":443"}.get(scheme, ":"))
+
+
+def _opened_elsewhere(request: Request) -> bool:
+    """Whether the browser names another address for the page than the one this request went to.
+
+    Browsers leave Sec-Fetch-Site out without HTTPS. With it, they already did this comparison themselves,
+    also when a proxy changed the Host header.
+    """
+    origin = request.headers.get("origin")
+    if origin is None or request.headers.get("sec-fetch-site") == "same-origin":
+        return False
+    scheme = origin.partition("://")[0]
+    hosts = [request.headers.get("host", ""), request.headers.get("x-forwarded-host", "").split(",")[0]]
+    return _bare(origin) not in [_bare(f"{scheme}://{host}") for host in hosts if host.strip()]
+
+
 def _check(request: Request) -> Optional[Response]:
     """Return the refusal, or nothing when the request may go on."""
     state, path = request.state, request.url.path
@@ -164,6 +184,9 @@ def _check(request: Request) -> Optional[Response]:
         from_browser = site is not None or "origin" in request.headers
         if site in ("cross-site", "same-site"):
             return _refuse(request, 403, "This request came from another website.")
+        if _opened_elsewhere(request):
+            return _refuse(request, 403, "This page was opened at another address than the app received. If a proxy "
+                                         "is in between, let it pass on the Host header.")
         if (from_browser or state.session) and not accounts.valid_request_token(
             state.session, request.headers.get("x-csrf-token", "")
         ):

@@ -192,6 +192,25 @@ class OtherWebsiteTests(AppTest):
         self.assertEqual(self.send("POST", "/sources/1/sync").status_code, 200)
         self.wait()
 
+    def test_the_address_of_the_page_is_compared(self):
+        def status(**headers):
+            headers = {name.replace("_", "-"): value for name, value in headers.items()}
+            return self.client.post("/settings/option/timezone", data={"value": "UTC"},
+                                    headers={"X-CSRF-Token": token, **headers}).status_code
+
+        token = self.token()
+        for origin in ("http://evil.example", "null", "http://testserver:8081", "http://testserver.evil.example",
+                       "https://testserver:80", ""):
+            self.assertEqual(status(Origin=origin), 403, origin)
+        for host, origin in (("testserver", "http://testserver"), ("TestServer:80", "http://testserver"),
+                             ("home.example", "https://home.example"), ("home.example:443", "https://home.example"),
+                             ("[::1]:8080", "http://[::1]:8080")):
+            self.assertEqual(status(Host=host, Origin=origin), 200, origin)
+        # Behind a proxy that changes the Host header
+        self.assertEqual(status(Host="app:8080", Origin="http://home.example"), 403)
+        self.assertEqual(status(Host="app:8080", Origin="http://home.example", X_Forwarded_Host="home.example"), 200)
+        self.assertEqual(status(Host="app:8080", Origin="https://home.example", Sec_Fetch_Site="same-origin"), 200)
+
     def test_token_belongs_to_the_session(self):
         before = self.token()
         self.create_admin()
