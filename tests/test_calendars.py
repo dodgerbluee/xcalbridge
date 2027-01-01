@@ -685,6 +685,40 @@ class FailedUpgradeTests(AppTest):
         self.assertTrue(self.copy.exists())
 
 
+class StopTests(AppTest):
+    def test_the_running_sync_finishes_and_no_other_begins(self):
+        self.add_calendar()
+        self.add_calendar(kid_name="Alex")
+        reading, gate, read = threading.Event(), threading.Event(), []
+
+        def slowly(source):
+            read.append(source.id)
+            reading.set()
+            gate.wait(10)
+            raise UserError("Finished")
+
+        with mock.patch("services.sync._read_schedule", side_effect=slowly):
+            syncs = threading.Thread(target=sync.sync_all_sources)
+            syncs.start()
+            self.assertTrue(reading.wait(10))
+            self.client.post("/api/sources/1/sync")
+            stop = threading.Thread(target=scheduler.stop_scheduler)
+            stop.start()
+            stop.join(.3)
+            self.assertTrue(stop.is_alive(), "It did not wait")
+            gate.set()
+            stop.join(10)
+            syncs.join(10)
+            self.wait()
+        self.assertEqual(len(read), 1)
+        self.assertEqual(self.source(read[0]).error_message, "Finished")
+
+    def test_it_does_not_wait_for_ever(self):
+        with mock.patch("services.sync._FINISH_SECONDS", .1), sync._busy:
+            scheduler.stop_scheduler()
+        self.assertIn("middle of a sync", logs.recent("warnings")[0]["message"])
+
+
 class BackgroundTests(AppTest):
     def test_a_restart_does_not_postpone_the_schedule(self):
         self.assertGreater(scheduler._first_run(3), datetime.now(timezone.utc) + timedelta(hours=2))
