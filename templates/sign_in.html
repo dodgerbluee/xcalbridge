@@ -17,9 +17,9 @@
     {{ ui.field("password", "Password", type="password", autocomplete="current-password", required=True) }}
     <p class="form-error" role="alert" hidden></p>
     <button type="submit" data-busy="Signing in…">Sign in</button>
-    {% if provider %}
-    <p class="or">or</p>
-    <button type="button" class="ghost" id="sso" data-post="/sign-in/sso?next={{ next|urlencode }}">Sign in with {{ provider.name }}</button>
-    {% endif %}
+    {% if providers %}<p class="or">or</p>{% endif %}
+    {% for provider in providers %}
+    <button type="button" class="ghost" id="sso-{{ provider.slug }}" data-post="/sign-in/sso?provider={{ provider.slug }}&amp;next={{ next|urlencode }}">Sign in with {{ provider.name }}</button>
+    {% endfor %}
 </form>
 {% endblock %}

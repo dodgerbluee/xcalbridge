@@ -494,7 +494,7 @@ class PeopleTests(AppTest):
     def snapshot(self):
         with connect() as conn:
             return [[tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1")]
-                    for table in ("users", "invites", "identities")] + [
+                    for table in ("users", "invites", "connections")] + [
                     [row[0] for row in conn.execute("SELECT token_hash FROM sessions ORDER BY 1")]]
 
     # Everything that hands out lasting access

@@ -133,6 +133,7 @@ async function openDialog(url, opener) {
         if (crop) setUpCrop(crop);
         const confirmation = $('[data-confirm-admin]', dialog);
         if (confirmation) setUpConfirmation(confirmation);
+        if ($('[data-provider]', dialog)) setUpProvider(dialog);
         dialog.start = values(dialog);
     } catch (error) {
         toast(error.message, true);
@@ -143,10 +144,37 @@ async function openDialog(url, opener) {
 
 function setUpConfirmation(box) {
     const grants = $$('[data-grants]', box.closest('form'));
+    const places = Object.fromEntries($$('[data-password-place]', box.closest('form')).map(place => [place.dataset.passwordPlace, place]));
     const update = () => {
-        box.hidden = !grants.some(input => input.type === 'checkbox' ? input.checked && !input.defaultChecked : input.value !== input.defaultValue);
+        const given = grants.filter(input => input.type === 'checkbox' ? input.checked && !input.defaultChecked : input.value !== input.defaultValue);
+        box.hidden = !given.length && !box.dataset.asked;
+        if (!places.on) return;
+        // Only turning a provider on: the field sits below the switch, so the switch stays where it was pressed
+        const place = given.length && given.every(input => input.type === 'checkbox') ? places.on : places.client;
+        if (box.parentElement === place) return;
+        place.append(box);
+        const hint = $('small', box);
+        if (!hint) return;
+        hint.dataset.hint = place === places.on ? 'Needed to turn a provider on' : 'Needed to change where people sign in';
+        if (!hint.classList.contains('bad')) hint.textContent = hint.dataset.hint;
     };
     grants.forEach(input => input.addEventListener('input', update));
+}
+
+function setUpProvider(dialog) {
+    const note = $('[data-unlike]', dialog), result = $('.test-result', dialog);
+    note.hidden = note.dataset.unlike.toLowerCase() === location.origin;
+    // What the last test said was about other values
+    $('form', dialog).addEventListener('input', event => {
+        if (['issuer', 'client_id', 'client_secret'].includes(event.target.name)) tellTest(result, 'Tries these settings without saving');
+    });
+    $('.dialog-body', dialog).scrollTop = 0; // step 1 is the start, though its first field is further down
+}
+
+function tellTest(result, text, bad = false) {
+    result.textContent = text;
+    result.classList.toggle('error-text', bad);
+    result.classList.toggle('muted', !bad);
 }
 
 const fetchPart = url => send(url, { method: 'GET' });
@@ -219,6 +247,12 @@ function clearErrors(form) {
 
 function showError(form, message, field) {
     const input = field && form.elements[field];
+    // The server wants the password although it did not look needed here: something changed meanwhile
+    const confirmation = field === 'current_password' && input && input.closest?.('[data-confirm-admin]');
+    if (confirmation) {
+        confirmation.dataset.asked = '';
+        confirmation.hidden = false;
+    }
     const hint = input && document.getElementById(input.getAttribute?.('aria-describedby'));
     if (hint && input.offsetParent) {
         input.setAttribute('aria-invalid', 'true');
@@ -442,30 +476,24 @@ async function testOllama(button) {
     }
 }
 
-async function testForm(button) {
-    const form = button.form, result = $('.test-result', form);
-    clearErrors(form);
-    result.textContent = '';
-    const problem = firstProblem(form, 'current_password'); // testing changes nothing
-    if (problem) {
-        showError(form, problem[1], problem[0].name);
-        return;
+async function testProvider(button) {
+    const form = button.form, result = form && $('.test-result', form);
+    const body = form && new FormData(form);
+    if (form) {
+        body.delete('current_password'); // testing changes nothing
+        tellTest(result, 'Testing…');
     }
-    const body = new FormData(form);
-    body.delete('current_password');
-    const restore = busy(form.closest('dialog'), button, 'Testing…');
-    let message, field, good = false;
+    const restore = busy(form?.closest('dialog') || button.parentElement, button, form ? 'Test' : 'Testing…');
+    let works = false, reason;
     try {
-        message = (await (await send(button.dataset.testForm, { body })).json()).toast;
-        good = true;
+        ({ works, reason } = await (await send(button.dataset.testProvider, { body })).json());
     } catch (error) {
-        ({ message, field } = error);
+        reason = error.message;
     }
     restore();
     button.focus();
-    if (field) showError(form, message, field);
-    else result.textContent = message;
-    result.classList.toggle('error-text', !good);
+    if (form) tellTest(result, works ? 'It works' : reason, works === false);
+    else toast(works ? `${button.dataset.name} works` : `${button.dataset.name}: ${reason}`, works === false);
 }
 
 // ---------------------------------------------------------------------------
@@ -516,25 +544,36 @@ function setUpCrop(box) {
 
 const cropped = box => new Promise(resolve => { $('canvas', box).toBlob(resolve, 'image/jpeg', .9); });
 
-async function copy(text, done = 'Feed address copied') {
-    const address = new URL(text, location.href).href;
+async function putOnClipboard(text) {
     try {
-        await navigator.clipboard.writeText(address);
+        await navigator.clipboard.writeText(text);
+        return true;
     } catch {
-        // Browsers only offer the clipboard over HTTPS
-        const box = make('textarea', { value: address });
+        // Browsers only offer the clipboard over HTTPS. Nothing outside an open dialog can be selected
+        const box = make('textarea', { value: text });
         const held = document.activeElement;
-        document.body.append(box);
+        (held?.closest('dialog') || document.body).append(box);
         box.select();
         const copied = document.execCommand('copy');
         box.remove();
         held?.focus();
-        if (!copied) {
-            toast(`Copy this address: ${address}`);
-            return;
-        }
+        return copied;
     }
-    toast(done);
+}
+
+async function copy(text, done = 'Feed address copied', failed) {
+    const address = new URL(text, location.href).href;
+    toast(await putOnClipboard(address) ? done : failed || `Copy this address: ${address}`);
+}
+
+async function copyCallback(button) {
+    const copied = await putOnClipboard(document.getElementById(button.dataset.copyCallback).textContent);
+    const status = button.nextElementSibling, label = $('span', button);
+    status.className = copied ? 'sr-only' : 'error-text';
+    status.textContent = copied ? 'Callback address copied' : 'Could not copy. Select the address and copy it yourself.';
+    clearTimeout(button.timer);
+    label.textContent = copied ? 'Copied' : 'Copy';
+    if (copied) button.timer = setTimeout(() => { label.textContent = 'Copy'; status.textContent = ''; }, 2000);
 }
 
 let logTimer;
@@ -576,6 +615,17 @@ function setUpLogs() {
         if (!paused) start();
     });
     start();
+}
+
+// The person's dialog stays open, because other changes in it may not be saved yet
+async function removeConnection(button, message) {
+    const box = button.closest('[data-connections]'), said = $('#disconnected', box.parentElement);
+    button.closest('tr').remove();
+    if (!$('tbody tr', box)) box.remove();
+    said.textContent = message;
+    said.hidden = false;
+    await refresh();
+    said.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -640,6 +690,10 @@ document.addEventListener('click', async event => {
         const parent = button.closest('dialog');
         const run = async () => { result = await (await send(data.url, { method: data.method || 'DELETE' })).json(); };
         if (!await ask(data.confirm, data.confirmText, data.confirmAction, 'Cancel', run)) return;
+        if ('stay' in data) {
+            await removeConnection(button, result.toast);
+            return;
+        }
         if (parent) {
             parent.start = undefined;
             shut(parent);
@@ -654,11 +708,12 @@ document.addEventListener('click', async event => {
             toast(error.message, true);
         }
     } else if (data.copy) {
-        await copy(data.copy, data.copied);
+        await copy(data.copy, data.copied, data.copyFailed);
         // A dialog covers the toast
         if (button.closest('dialog')) button.textContent = 'Copied';
     }
-    else if (data.testForm) testForm(button);
+    else if (data.copyCallback) copyCallback(button);
+    else if (data.testProvider) testProvider(button);
     else if ('testOllama' in data) testOllama(button);
     else if ('themeToggle' in data) {
         window.theme.set(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -683,11 +738,6 @@ document.addEventListener('submit', event => {
 document.addEventListener('change', event => {
     if (event.target.dataset.option) saveOption(event.target);
     if ('themeChoice' in event.target.dataset) window.theme.set(event.target.value);
-});
-
-document.addEventListener('input', event => {
-    const shown = event.target.name === 'app_url' && $('[data-callback]', event.target.form);
-    if (shown) shown.textContent = event.target.value.trim().replace(/\/+$/, '') + shown.dataset.callback;
 });
 
 document.addEventListener('keydown', event => {

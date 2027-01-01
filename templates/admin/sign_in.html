@@ -1,34 +1,38 @@
 {% extends "admin/layout.html" %}
 {% import "macros.html" as ui %}
 {% block tab %}
+{% set joining = providers|selectattr("enabled")|selectattr("auto_join")|selectattr("client_secret")|map(attribute="name")|list %}
 <h2 class="section">Ways to sign in</h2>
 <section class="rows">
     {% call ui.row("Username and password", "Always works, so a broken provider cannot lock you out.", badge="On", good=True) %}{% endcall %}
     {% call ui.row("New accounts", "Admins add people or send an invite link, which works once for %d days."|format(days)
-        ~ (" " ~ provider.name ~ " also creates an account the first time someone signs in with it." if provider and provider.enabled and provider.auto_join else " Nobody can sign up by themselves.")) %}
+        ~ (" " ~ joining|join(" and ") ~ " also " ~ ("creates" if joining|length == 1 else "create") ~ " an account the first time someone signs in there." if joining else " Nobody can sign up by themselves.")) %}
     <a role="button" class="ghost" href="/admin/users">Users</a>
     {% endcall %}
+    {% call ui.row("Address of this app", app_url ~ ". People have to open the app here to use single sign-on.") %}
+    <button type="button" class="ghost" id="edit-app-url" data-dialog="/admin/sign-in/address" aria-label="Edit the address of this app">Edit</button>
+    {% endcall %}
 </section>
-<h2 class="section">Single sign-on</h2>
+<div class="page-head section">
+    <h2>Single sign-on</h2>
+    <button type="button" class="ghost" id="add-provider" data-dialog="/admin/sign-in/providers/new">{{ icon("plus") }}Add provider</button>
+</div>
 <section class="rows">
-    {% if provider %}
-    {% set broken = not provider.client_secret %}
-    {% call ui.row(provider.name, "The saved secret cannot be read any more. Edit the provider and enter it again." if broken else provider.issuer,
-                   badge="Error" if broken else ("On" if provider.enabled else "Off"), good=provider.enabled and not broken, bad=broken) %}
-    <button type="button" class="ghost" id="sso-test" data-post="/admin/sign-in/sso/test">Test</button>
-    <button type="button" class="ghost" id="sso-edit" data-dialog="/admin/sign-in/sso">Edit</button>
-    <button type="button" class="ghost danger-text" id="sso-remove" data-confirm="Remove {{ provider.name }}?"
-            data-confirm-text="{% if sso_only %}{{ sso_only|length }} {{ "person has" if sso_only|length == 1 else "people have" }} no password and can no longer sign in. Set one for them under Users.{% else %}Everyone signs in with their password.{% endif %} Accounts stay connected if you add the same provider again."
-            data-confirm-action="Remove provider" data-url="/admin/sign-in/sso">Remove</button>
-    {% endcall %}
-    {% call ui.row("Callback address", "Enter this at your provider.") %}
-    <div class="feed-address"><code>{{ provider.callback }}</code>
-        <button type="button" class="icon-button" data-copy="{{ provider.callback }}" data-copied="Callback address copied" aria-label="Copy the callback address">{{ icon("copy") }}</button></div>
-    {% endcall %}
-    {% else %}
-    {% call ui.row("Provider", "Let people sign in with Authentik or another OpenID Connect provider.", badge="Off") %}
-    <button type="button" class="ghost" id="sso-edit" data-dialog="/admin/sign-in/sso">Add provider</button>
-    {% endcall %}
+    {% if not providers %}
+    <p class="row muted">Add an OpenID Connect provider, such as Authentik, Keycloak or Okta, so people can sign in with it.</p>
     {% endif %}
+    {% for provider in providers %}
+    {% set broken = not provider.client_secret %}
+    {% set detail %}{{ provider.issuer }}<br>{{ unreadable if broken else "New people get an account the first time they sign in" if provider.auto_join else "New people need an account first" }}{% endset %}
+    {% call ui.row(provider.name, detail, badge="Error" if broken else "On" if provider.enabled else "Off", good=provider.enabled and not broken, bad=broken) %}
+    <button type="button" class="ghost" id="test-provider-{{ provider.id }}" data-test-provider="/admin/sign-in/providers/{{ provider.id }}/test" data-name="{{ provider.name }}" aria-label="Test {{ provider.name }}">Test</button>
+    <button type="button" class="ghost" id="edit-provider-{{ provider.id }}" data-dialog="/admin/sign-in/providers/{{ provider.id }}/edit" aria-label="Edit {{ provider.name }}">Edit</button>
+    <button type="button" class="ghost" id="remove-provider-{{ provider.id }}" data-dialog="/admin/sign-in/providers/{{ provider.id }}/remove" aria-label="Remove {{ provider.name }}">Remove</button>
+    {% endcall %}
+    {% endfor %}
+    {% set detail %}Enter it at your provider: <code>{{ app_url ~ callback }}</code>{% endset %}
+    {% call ui.row("Callback address", detail) %}
+    <button type="button" class="ghost" data-copy="{{ app_url ~ callback }}" data-copied="Callback address copied" data-copy-failed="Could not copy. Select the address and copy it yourself." aria-label="Copy callback address">{{ icon("copy") }}Copy</button>
+    {% endcall %}
 </section>
 {% endblock %}

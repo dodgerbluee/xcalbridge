@@ -1,0 +1,11 @@
+{% import "macros.html" as ui %}
+<div class="danger-dialog">
+{% call ui.dialog("Remove " ~ provider.name ~ "?", "/admin/sign-in/providers/%d/remove"|format(provider.id), "Remove provider", "compact", busy="Removing…") %}
+<p>
+{%- if not connected %}Nobody is connected to it.
+{%- elif connected == 1 %}1 person is connected. Their connection is deleted, and they sign in with their password or another provider. Their accounts stay.
+{%- else %}{{ connected }} people are connected. Their connections are deleted, and they sign in with their password or another provider. Their accounts stay.
+{%- endif %} To pause it, turn it off in Edit.
+{%- if stranded %} {{ stranded }} of them {{ "has" if stranded == 1 else "have" }} no other way to sign in. Set a password for them in Users first.{% endif %}</p>
+{% endcall %}
+</div>

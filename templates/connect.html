@@ -4,7 +4,7 @@
 {% block content %}
 <form class="card" action="/sign-in/sso/connect" method="post" data-save novalidate>
     <h1>Connect your account</h1>
-    <p><strong>{{ username }}</strong> already has an account here. Enter its password once to use single sign-on from now on.</p>
+    <p>An account named <strong>{{ username }}</strong> already exists. Enter its password to connect it.</p>
     <input type="text" name="ignored" value="{{ username }}" autocomplete="username" hidden>
     {{ ui.field("password", "Password", type="password", autocomplete="current-password", required=True, extra="autofocus") }}
     <p class="form-error" role="alert" hidden></p>

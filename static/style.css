@@ -184,6 +184,39 @@ dialog .wide { max-width: 960px; }
 .push-left { margin-right: auto; }
 .dialog :is(.form-error, .problem) { margin-bottom: 12px; }
 .danger-dialog [type="submit"] { color: var(--on-danger); background: var(--danger-solid); border-color: var(--danger-solid); }
+
+/* The provider dialog: two steps side by side, the last one below them */
+/* It grows downwards when the password appears, so the switch that asked for it stays in place */
+dialog:has(.steps) { align-items: flex-start; padding-top: max(12px, 4dvh); }
+dialog:has(.steps) .dialog { max-height: calc(100dvh - 12px - max(12px, 4dvh)); }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.step { display: grid; align-content: start; gap: 12px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--border-decorative); border-radius: 12px; }
+.step.filled { background: var(--surface-sunken); border-color: transparent; }
+.step.last { padding-block: 4px 0; border-color: transparent; }
+.step > * { min-width: 0; }
+.step > :empty { display: none; }
+/* The name keeps its width when the password appears beside it */
+.step [data-password-place="client"] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.step-head { display: flex; gap: 10px; }
+.step-head p { font-size: .875rem; }
+.step-number { display: grid; place-items: center; flex: none; width: 24px; height: 24px; font-size: .875rem; font-weight: 700; color: var(--surface); background: var(--text); border-radius: 50%; }
+.callback { display: block; margin-bottom: 8px; padding: 8px 12px; font-size: .875rem; color: var(--text); background: var(--control); border: 1px solid var(--border-decorative); border-radius: var(--radius); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+button.full { width: 100%; }
+label.switch.between { justify-content: space-between; width: 100%; margin: 0; }
+.beside { flex: 1 1 240px; display: flex; align-items: center; gap: 12px; min-width: 0; font-size: .875rem; }
+.beside button { flex: none; }
+.beside span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Single sign-on connections */
+.single-sign-on { margin: 0; padding: 16px 0; }
+[data-connections] { margin: 0; }
+.single-sign-on .none { margin-top: 12px; }
+.connections { width: 100%; margin: 8px 0 0; }
+.connections th { padding: 4px 16px 4px 0; font-size: .8125rem; color: var(--text-muted); }
+.connections td { padding: 8px 16px 8px 0; vertical-align: middle; }
+.connections tbody tr:last-child td { border-bottom: 0; }
+.connections :is(th, td):last-child { padding-right: 0; text-align: right; }
+
 [data-calendar] { display: grid; gap: 16px; }
 [data-calendar] > * { min-width: 0; margin: 0; }
 [data-calendar] details { padding: 12px 0 0; border: 0; border-top: 1px solid var(--border-decorative); }
@@ -222,6 +255,16 @@ summary { min-height: var(--target); font-weight: 600; }
     .row:has([role="switch"]) .row-text { flex-basis: 0; }
     .row:has([role="switch"]) .row-control { flex: none; }
     .row-control select { max-width: 100%; }
+
+    .beside { flex-basis: 100%; }
+
+    /* Each connection becomes its own block too */
+    .connections, .connections tbody { display: block; }
+    .connections thead { display: none; }
+    .connections tr { display: block; padding: 8px 0; border-top: 1px solid var(--border-decorative); }
+    .connections td { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; padding: 2px 0; border: 0; }
+    .connections td[data-label]::before { content: attr(data-label); font-size: .875rem; color: var(--text-muted); }
+    .connections td:last-child { display: block; padding-top: 8px; text-align: left; }
 
     /* Each event becomes its own block, so nothing scrolls sideways */
     .stack, .stack tbody { display: block; }

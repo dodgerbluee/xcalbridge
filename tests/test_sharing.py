@@ -335,7 +335,7 @@ class UpgradeTests(AppTest):
         source = {"id": 5, "name": NAME, "slug": "billy_soccer_spring_27", "source_type": "csv_url", "created_at": "2026", "updated_at": "2026"}
         self.start_from(2, {"users": users, "sources": [source]})
         init_db()
-        self.assertTrue((DATA_DIR / "db.sqlite.before-v3").exists())
+        self.assertTrue((DATA_DIR / "db.sqlite.before-v4").exists())
         with connect() as conn:
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         source = get_source(5)
