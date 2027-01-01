@@ -135,9 +135,21 @@ class PageTests(AppTest):
         self.add_calendar()
         for path in ("/", "/sources/new", "/sources/new/form", "/sources/1/edit", "/sources/1/form",
                      "/sources/1/events", "/settings", "/settings/integrations", "/settings/appearance",
-                     "/settings/account", "/settings/data", "/settings/nonsense", "/setup", "/docs"):
+                     "/settings/account", "/settings/data", "/settings/nonsense", "/setup", "/docs", "/redoc"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.assertEqual(self.client.get("/sources/99/events").status_code, 404)
+
+    def test_nothing_is_loaded_from_another_website(self):
+        for path in ("/", "/sign-in", "/docs"):
+            page = self.client.get(path)
+            self.assertEqual(re.findall(r'(?:src|href)="(?:https?:)?//(?!github\.com/dodgerbluee)[^"]*', page.text), [], path)
+            self.assertIn("default-src 'self'", page.headers["content-security-policy"], path)
+
+    def test_browsers_keep_files_until_they_change(self):
+        address = re.search(r'src="(/static/app\.js\?v=\w+)"', self.client.get("/").text).group(1)
+        self.assertEqual(self.client.get(address).headers["cache-control"], "public, max-age=31536000, immutable")
+        for other in ("/static/app.js", "/static/app.js?v=old", "/static/missing.js"):
+            self.assertNotIn("immutable", self.client.get(other).headers.get("cache-control", ""), other)
 
     def test_uploaded_text_is_escaped(self):
         page = self.send("POST", "/preview", data={"source_type": "csv_upload"},

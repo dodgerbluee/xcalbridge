@@ -237,9 +237,7 @@ async def access_middleware(
     if response.status_code in (401, 403, 429) and not path.startswith(_PUBLIC_PREFIXES):
         _log_refusal(request, response.status_code)
     for name, value in _HEADERS.items():
-        # The API reference page loads its viewer from elsewhere
-        if name != "Content-Security-Policy" or path not in ("/docs", "/redoc"):
-            response.headers.setdefault(name, value)
+        response.headers.setdefault(name, value)
     if not path.startswith(_PUBLIC_PREFIXES):
         response.headers.setdefault("Cache-Control", "no-store")
     return response

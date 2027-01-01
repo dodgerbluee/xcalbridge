@@ -158,6 +158,8 @@ All calendars go to the admin who was added first and is not disabled. Others se
 | `POST`   | `/api/sources/{id}/sync` | Sync a calendar    |
 | `GET`    | `/healthz`               | Health and version, open to everyone |
 
+The app's own page at `/docs` lists every address with its fields.
+
 ```bash
 curl -u USERNAME:PASSWORD http://localhost:8080/api/sources
 ```
