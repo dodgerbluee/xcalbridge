@@ -642,7 +642,7 @@ class UpgradeTests(AppTest):
         self.assertEqual(get_setting("timezone"), "Europe/Madrid")
         self.assertEqual(self.client.get("/").url.path, "/")
         self.assertIn("Europe/Madrid", self.client.get("/settings/calendars").text)
-        copy = sqlite3.connect(self.data / "db.sqlite.before-v3")
+        copy = sqlite3.connect(self.data / "db.sqlite.before-v4")
         self.assertEqual(copy.execute("SELECT name FROM sources").fetchall(), [("Old League",)])
         self.assertEqual(copy.execute("PRAGMA user_version").fetchone(), (0,))
         copy.close()
@@ -656,7 +656,7 @@ class FailedUpgradeTests(AppTest):
         conn = sqlite3.connect(self.data / "db.sqlite")
         conn.executescript(OLD_SCHEMA)
         conn.close()
-        self.copy = self.data / "db.sqlite.before-v3"
+        self.copy = self.data / "db.sqlite.before-v4"
 
     def test_the_first_copy_survives_an_upgrade_that_keeps_failing(self):
         broken = [*database._MIGRATIONS[:-1], database._MIGRATIONS[-1] + "INSERT INTO nowhere VALUES (1);"]
@@ -672,7 +672,7 @@ class FailedUpgradeTests(AppTest):
         self.assertEqual(self.source().slug, "old_league")
 
     def test_an_interrupted_copy_does_not_pass_for_a_good_one(self):
-        partial = self.data / "db.sqlite.before-v3.tmp"
+        partial = self.data / "db.sqlite.before-v4.tmp"
         partial.write_bytes(b"half a cop")
         with mock.patch("database.os.fsync", side_effect=OSError("No space left")), self.assertRaises(OSError):
             init_db()

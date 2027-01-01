@@ -1,7 +1,7 @@
 {% from "icons.html" import icon %}
 
 {# Shell shared by every dialog. Call it with the fields as its body. #}
-{% macro dialog(title, action, save, width="", about="", delete=None) %}
+{% macro dialog(title, action, save, width="", about="", delete=None, beside="", busy="") %}
 <article class="dialog {{ width }}">
     <form action="{{ action }}" method="post" novalidate data-save>
         <header>
@@ -15,6 +15,7 @@
         <footer>
             <p class="form-error" role="alert" hidden></p>
             <div class="dialog-actions">
+                {% if beside %}<div class="beside">{{ beside }}</div>{% endif %}
                 {% if delete and delete.dialog %}
                 <button type="button" class="ghost danger-text push-left" data-dialog="{{ delete.dialog }}">{{ delete.action }}</button>
                 {% elif delete %}
@@ -22,7 +23,7 @@
                         data-confirm-action="{{ delete.action }}" data-url="{{ delete.url }}">{{ delete.action }}</button>
                 {% endif %}
                 <button type="button" class="ghost" data-close>Cancel</button>
-                <button type="submit">{{ save }}</button>
+                <button type="submit"{% if busy %} data-busy="{{ busy }}"{% endif %}>{{ save }}</button>
             </div>
         </footer>
     </form>
@@ -39,15 +40,42 @@
 {% endmacro %}
 
 {# Asks the admin for their own password once a control with data-grants is changed so that it gives access #}
-{% macro confirm_admin(user, always=False) %}
+{% macro confirm_admin(user, always=False, hint="Confirms that it is you who gives this access.") %}
 <div {% if not always %}data-confirm-admin hidden{% endif %}>
     {% if user.has_password %}
     {{ field("current_password", "Your current password", type="password", autocomplete="current-password", required=True,
-             hint="Confirms that it is you who gives this access.") }}
+             hint=hint) }}
     {% else %}
     <p class="notice" role="note">Your account has no password to confirm this with. Ask another instance admin to set one, or run the reset-password command on the server.</p>
     {% endif %}
 </div>
+{% endmacro %}
+
+{# A switch in a dialog, with its words on the left #}
+{% macro switch(name, label, detail, on, extra="") %}
+<label class="switch between"><span>{{ label }}<small>{{ detail }}</small></span>
+    <input type="checkbox" role="switch" name="{{ name }}" value="true" {{ extra|safe }} {% if on %}checked{% endif %}></label>
+{% endmacro %}
+
+{# The single sign-on providers someone has connected. Call it with what disconnects one. On phones each row stacks;
+   the roles keep it a table for screen readers there. #}
+{% macro connections(items) %}
+<table role="table" class="connections" aria-label="Single sign-on">
+    <thead role="rowgroup"><tr role="row">
+        <th role="columnheader">Provider</th><th role="columnheader">Connected</th><th role="columnheader">Last used</th>
+        <th role="columnheader"><span class="sr-only">Disconnect</span></th>
+    </tr></thead>
+    <tbody role="rowgroup">
+        {% for item in items %}
+        <tr role="row">
+            <td role="cell" data-label="Provider"><span><strong>{{ item.name }}</strong>{% if not item.enabled %} <span class="badge">Off</span>{% endif %}</span></td>
+            <td role="cell" data-label="Connected">{{ item.connected_at|when if item.connected_at else "Before this was recorded" }}</td>
+            <td role="cell" data-label="Last used">{{ item.last_used|when if item.last_used else "Not yet" }}</td>
+            <td role="cell">{{ caller(item) }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
 {% endmacro %}
 
 {# The picture, or the first letter of the name #}

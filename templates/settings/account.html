@@ -27,17 +27,23 @@
     {% else %}
     {% call ui.row("Password", "You sign in with single sign-on and have no password. To change your username or email, or to delete your account, ask an admin to set one first.") %}{% endcall %}
     {% endif %}
-    {% if user.connected %}
-    {% call ui.row("Single sign-on", "You can also sign in with " ~ (provider.name if provider else "your provider, once an admin turns it on again") ~ "." if user.has_password else "It is your only way in. Ask an admin to set a password before you disconnect it.", badge="Connected", good=True) %}
-    {% if user.has_password %}
-    <button type="button" class="ghost danger-text" id="sso-link" data-confirm="Disconnect single sign-on?" data-confirm-text="From then on, you sign in with your password."
-            data-confirm-action="Disconnect" data-url="/settings/account/sso">Disconnect</button>
-    {% endif %}
+    {% if connections or others %}
+    <section class="single-sign-on" aria-labelledby="single-sign-on">
+        <h3 id="single-sign-on">Single sign-on</h3>
+        <p class="muted">{{ "You can't sign in with a password, so you can't disconnect these." if connections and not user.has_password else "Sign in with these instead of your password." }}</p>
+        {% if connections %}
+        {% call(item) ui.connections(connections) %}
+        <button type="button" class="ghost" id="disconnect-{{ item.provider_id }}" {% if not user.has_password %}disabled{% endif %} data-dialog="/settings/account/sso/{{ item.provider_id }}/disconnect" aria-label="Disconnect {{ item.name }}">Disconnect</button>
+        {% endcall %}
+        {% else %}
+        <p class="none">You have not connected any yet.</p>
+        {% endif %}
+    </section>
+    {% for provider in others %}
+    {% call ui.row(provider.name, "" if user.has_password else "To connect it, first ask an admin to set a password for you.") %}
+    {% if user.has_password %}<button type="button" class="ghost" id="connect-{{ provider.id }}" data-dialog="/settings/account/sso/{{ provider.id }}" aria-label="Connect {{ provider.name }}">Connect</button>{% endif %}
     {% endcall %}
-    {% elif provider and provider.enabled %}
-    {% call ui.row("Single sign-on", "Sign in with " ~ provider.name ~ " as well as your password." if user.has_password else "Ask an admin to set a password before you connect it.", badge="Not connected") %}
-    {% if user.has_password %}<button type="button" class="ghost" id="sso-link" data-dialog="/settings/account/sso">Connect</button>{% endif %}
-    {% endcall %}
+    {% endfor %}
     {% endif %}
     {% call ui.row("This device", "Signed in until " ~ session.ends_at|when ~ ", or longer while you use the app.") %}
     <button type="button" class="ghost" data-post="/sign-out">Sign out</button>

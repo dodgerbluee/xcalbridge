@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
@@ -75,6 +75,14 @@ def import_calendars(request: Request, file: UploadFile = File(...)) -> Dict[str
     return done(". ".join(parts))
 
 
+def _single_sign_on(request: Request) -> Dict[str, Any]:
+    """What this person has connected, and what they still can."""
+    connections = sso.connections(request.state.user.id) if request.state.user else []
+    connected = {connection.provider_id for connection in connections}
+    return {"connections": connections,
+            "others": [provider for provider in sso.active_providers() if provider.id not in connected]}
+
+
 @router.get("/{tab}")
 def settings_page(request: Request, tab: str) -> Response:
     tabs = _tabs(request)
@@ -87,7 +95,8 @@ def settings_page(request: Request, tab: str) -> Response:
         durations=with_current(
             EVENT_DURATION_OPTIONS, int(settings["default_event_duration_minutes"]), "minutes"),
         common_zones=_COMMON_ZONES, zones=sorted(available_timezones()),
-        ollama_error=ai.last_error, places=venues.known_places(), session=request.state.session, provider=sso.get_provider(),
+        ollama_error=ai.last_error, places=venues.known_places(), session=request.state.session,
+        **_single_sign_on(request),
         sso_result=request.query_params.get("sso", ""),
     )
 
@@ -182,11 +191,11 @@ def _me(request: Request) -> accounts.User:
 @router.get("/account/{form}")
 def account_dialog(request: Request, form: str) -> Response:
     me = _me(request)
-    if form not in ("profile", "password", "avatar", "sso", "delete"):
+    if form not in ("profile", "password", "avatar", "delete"):
         raise HTTPException(404, "There is no such page.")
-    if form in ("password", "sso", "delete") and not me.has_password:
+    if form in ("password", "delete") and not me.has_password:
         raise UserError(accounts.NO_PASSWORD)
-    return render(request, f"dialogs/{form}.html", provider=sso.get_provider())
+    return render(request, f"dialogs/{form}.html")
 
 
 @router.post("/account/profile")
@@ -237,19 +246,51 @@ def remove_avatar(request: Request) -> Dict[str, str]:
     return done("Picture removed")
 
 
-@router.post("/account/sso")
-def connect_sso(request: Request, current_password: str = Form("")) -> Response:
-    """Send the person to the provider. The account is connected when they come back."""
-    me, provider = _me(request), sso.active_provider()
+def _confirmable(request: Request) -> accounts.User:
+    me = _me(request)
+    if not me.has_password:
+        raise UserError(accounts.NO_PASSWORD)
+    return me
+
+
+def _offered(provider_id: int) -> sso.Provider:
+    provider = next((provider for provider in sso.active_providers() if provider.id == provider_id), None)
     if not provider:
-        raise UserError("Single sign-on is off.")
-    if me.connected:
-        raise UserError("This account is already connected.")
+        raise UserError("That provider was turned off or removed. Reload the page.")
+    return provider
+
+
+@router.get("/account/sso/{provider_id}")
+def connect_dialog(request: Request, provider_id: int) -> Response:
+    _confirmable(request)
+    return render(request, "dialogs/sso.html", provider=_offered(provider_id))
+
+
+@router.post("/account/sso/{provider_id}")
+def connect_sso(request: Request, provider_id: int, current_password: str = Form("")) -> Response:
+    """Send the person to the provider. The account is connected when they come back."""
+    me, provider = _me(request), _offered(provider_id)
     accounts.confirm_password(me, current_password, request.state.session)
     return set_attempt(request, provider, link_session=request.state.session.token_hash)
 
 
-@router.delete("/account/sso")
-def disconnect_sso(request: Request) -> Dict[str, str]:
-    accounts.disconnect_sso(_me(request).id)
-    return done("Single sign-on disconnected")
+def _connection(me: accounts.User, provider_id: int) -> sso.Connection:
+    connection = next((one for one in sso.connections(me.id) if one.provider_id == provider_id), None)
+    if not connection:
+        raise UserError("It is not connected any more. Reload the page.")
+    return connection
+
+
+@router.get("/account/sso/{provider_id}/disconnect")
+def disconnect_dialog(request: Request, provider_id: int) -> Response:
+    return render(request, "dialogs/disconnect.html", connection=_connection(_confirmable(request), provider_id))
+
+
+@router.post("/account/sso/{provider_id}/disconnect")
+def disconnect_sso(request: Request, provider_id: int, current_password: str = Form("")) -> Dict[str, str]:
+    me = _me(request)
+    accounts.confirm_password(me, current_password, request.state.session)
+    connection = _connection(me, provider_id)
+    sso.disconnect(me.id, provider_id)
+    logger.info("%s was disconnected from %s", connection.name, me.username)
+    return done(f"{connection.name} is disconnected")

@@ -65,7 +65,7 @@ def sign_in_page(request: Request, next: str = "/") -> Response:
         return RedirectResponse("/setup" if request.state.setup_required else "/", status_code=303)
     if request.state.user:
         return RedirectResponse(_local_page(next), status_code=303)
-    return render(request, "sign_in.html", next=_local_page(next), provider=sso.active_provider(),
+    return render(request, "sign_in.html", next=_local_page(next), providers=sso.active_providers(),
                   sso_result=request.query_params.get("sso", ""))
 
 
@@ -95,29 +95,28 @@ def sign_out(request: Request) -> Response:
 # ---------------------------------------------------------------------------
 
 @router.post("/sign-in/sso")
-def start_sso(request: Request, next: str = "/") -> Response:
-    provider = sso.active_provider()
-    if not provider:
-        raise UserError("Single sign-on is off.")
-    return set_attempt(request, provider, _local_page(next))
+def start_sso(request: Request, provider: str = "", next: str = "/") -> Response:
+    chosen = {one.slug: one for one in sso.active_providers()}.get(provider)
+    if not chosen:
+        raise UserError("That way to sign in is off. Reload the page to see the others.")
+    return set_attempt(request, chosen, _local_page(next))
 
 
 @router.get(sso.CALLBACK)
-def finish_sso(request: Request, state: str = "", code: str = "", error: str = "") -> Response:
+def finish_sso(request: Request, state: str = "", code: str = "", error: str = "", iss: str = "") -> Response:
     """Where the provider sends people back to."""
     attempt = sso.read_attempt(request.cookies.get(sso.COOKIE, ""))
     linking = bool(attempt.get("link"))
     page = "/settings/account" if linking else "/sign-in"
-    provider, user, pending = sso.active_provider(), None, ""
+    user, pending = None, ""
     try:
-        if not provider:
-            raise sso.SsoError("It is off.")
-        claims = sso.finish(provider, attempt, state, code, error)
+        provider = sso.started_with(attempt)
+        claims = sso.finish(provider, attempt, state, code, error, iss)
         if linking:
             session = request.state.session
             if not session or not hmac.compare_digest(session.token_hash, attempt["link"]):
                 raise sso.SsoError("The person who asked to connect is not signed in any more.")
-            page += "?sso=connected" if sso.link(provider, claims, request.state.user.id) else "?sso=used"
+            page += "?sso=connected" if sso.link(provider, claims, request.state.user.id, session.token_hash) else "?sso=used"
         else:
             user = sso.sign_in(provider, claims, _local_page(attempt["next"]))
             page = _local_page(attempt["next"])

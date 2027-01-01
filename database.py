@@ -179,6 +179,62 @@ _MIGRATIONS = [
         DELETE FROM pending_links;
     END;
     """,
+    # Any number of providers, and of connections for each person. The one provider there was keeps its secret, which
+    # services/vault.py can still open, and the scopes it always asked for. Its connections move along. Those of
+    # other addresses let nobody in, so they go. The address of the app is the same for every provider, so it
+    # becomes a setting. blocked_identities stays apart from providers: whoever it keeps out must not get back in
+    # because a provider was removed and added again.
+    # device_epoch is part of the marks of known browsers once it is not 0, so raising it makes them all unknown.
+    """
+    CREATE TABLE providers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        revision TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        auto_join INTEGER NOT NULL,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        client_secret TEXT NOT NULL,
+        scopes TEXT NOT NULL
+    );
+    INSERT INTO providers (slug, name, revision, enabled, auto_join, issuer, client_id, client_secret, scopes)
+        SELECT 'sso', name, revision, enabled, auto_join, issuer, client_id, client_secret, 'openid,profile' FROM sso;
+    INSERT OR REPLACE INTO settings (key, value) SELECT 'app_url', app_url FROM sso;
+    CREATE TABLE connections (
+        provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        connected_at TEXT,
+        last_used TEXT,
+        PRIMARY KEY (provider_id, user_id),
+        UNIQUE (provider_id, issuer, subject)
+    );
+    CREATE INDEX connections_user ON connections(user_id);
+    INSERT INTO connections (provider_id, user_id, issuer, subject, connected_at)
+        SELECT providers.id, identities.user_id, identities.issuer, identities.subject, NULLIF(identities.created_at, '')
+        FROM identities JOIN providers ON providers.issuer = identities.issuer;
+    DROP TABLE identities;
+    DROP TABLE sso;
+    DROP TABLE pending_links;
+    CREATE TABLE pending_links (
+        token_hash TEXT PRIMARY KEY,
+        provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL,
+        next TEXT NOT NULL,
+        ends INTEGER NOT NULL,
+        UNIQUE (provider_id, issuer, subject)
+    );
+    CREATE TRIGGER pending_links_end_with_the_provider AFTER UPDATE OF revision ON providers
+    BEGIN
+        DELETE FROM pending_links WHERE provider_id = NEW.id;
+    END;
+    ALTER TABLE users ADD COLUMN device_epoch INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

@@ -111,10 +111,12 @@ It takes addresses and ranges such as `172.18.0.0/16`, separated by commas. It i
 
 ### Single sign-on
 
-An admin can add an OpenID Connect provider, such as Authentik, under **Admin > Sign-in**. Copy the callback address from there to your provider. In Authentik, also choose a signing key.
+An admin can add any number of OpenID Connect providers, such as Authentik, under **Admin > Sign-in**. Copy the callback address from there to each provider; it is the same for all of them. In Authentik, also choose a signing key.
 
 - Passwords keep working beside it.
-- When someone's username at the provider already has an account here, the app asks for that account's password once and connects the two. It never adds a second account beside it. People can also connect it under **Settings > Account**.
+- When someone's username at the provider already has an account here, the app asks for that account's password once and connects the two. It never adds a second account beside it. People can also connect one or more providers under **Settings > Account**.
+- People have to open the app at the address under **Admin > Sign-in > Address of this app**. If you move the app to another address, change it there and enter the new callback address at every provider.
+- Removing a provider deletes everyone's connection to it. Their accounts and passwords stay. Adding it again connects nobody. To pause a provider, turn it off.
 - Someone who got a second account from an earlier version: delete that one under **Admin > Users**, then sign in with the provider again and enter the password of the first.
 - The provider's address must start with `https://`. If its certificate comes from your own authority, mount that certificate and set `SSL_CERT_FILE` to a file that holds it.
 
@@ -130,7 +132,7 @@ A new install only opens schedule links on the internet. To use a file on anothe
 
 Everything is in the `/data` volume: `db.sqlite`, `feeds/`, `uploads/`, `venue_cache.json` and, with single sign-on, `secret.key`, which encrypts the client secret. Stop the container before you copy it, or the copy may miss recent changes.
 
-To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v3`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
+To upgrade, pull the new image and start it with the same volume. An upgrade that changes the database first saves a copy beside it, such as `db.sqlite.before-v4`. To go back, stop the app, delete `db.sqlite`, `db.sqlite-wal` and `db.sqlite-shm`, rename the copy to `db.sqlite` and start the earlier version.
 
 ### Upgrading from a version where everyone saw every calendar
 

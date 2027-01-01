@@ -91,8 +91,9 @@ class Session:
 
 
 _PEOPLE = (
-    "SELECT users.*, avatars.version AS avatar, identities.subject IS NOT NULL AS connected FROM users "
-    "LEFT JOIN avatars ON avatars.user_id = users.id LEFT JOIN identities ON identities.user_id = users.id "
+    "SELECT users.*, avatars.version AS avatar, EXISTS (SELECT 1 FROM connections JOIN providers "
+    "ON providers.id = connections.provider_id AND providers.issuer = connections.issuer "
+    "WHERE connections.user_id = users.id) AS connected FROM users LEFT JOIN avatars ON avatars.user_id = users.id "
 )
 
 
@@ -256,7 +257,7 @@ def _keep_an_admin(conn: sqlite3.Connection) -> None:
 
 def _block_identity(conn: sqlite3.Connection, user_id: int) -> None:
     """Keep single sign-on from bringing a deleted account back."""
-    conn.execute("INSERT OR IGNORE INTO blocked_identities SELECT issuer, subject FROM identities WHERE user_id = ?",
+    conn.execute("INSERT OR IGNORE INTO blocked_identities SELECT issuer, subject FROM connections WHERE user_id = ?",
                  (user_id,))
 
 
@@ -330,15 +331,6 @@ def delete_user(user_id: int, new_owner: int = 0) -> None:
             conn.execute("UPDATE sources SET owner_id = ? WHERE owner_id = ?", (new_owner, user_id))
         username = _delete(conn, user_id, "This person still has calendars. Choose who gets them first.")
     logger.info("User %s was deleted%s", username, ", and someone else got the calendars" if new_owner else "")
-
-
-def disconnect_sso(user_id: int) -> None:
-    with connect(immediate=True) as conn:
-        row = conn.execute("SELECT username, password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not row or not row["password_hash"]:
-            raise AccountError("Single sign-on is the only way into this account. Set a password first.")
-        conn.execute("DELETE FROM identities WHERE user_id = ?", (user_id,))
-    logger.info("Single sign-on was disconnected from %s", row["username"])
 
 
 NO_PASSWORD = "Your account has no password to confirm this with. Ask an admin to set one."
@@ -513,24 +505,25 @@ def find_by_name(username: str, asked_by: User) -> User:
 _NOBODY = _hasher.hash(secrets.token_hex())
 
 
-def _device_mark(device: str, issued: str, user_id: int, password_hash: str) -> str:
-    """Changes with the password, so a new password makes every browser unknown again."""
-    signed = json.dumps(["device", device, issued, user_id, password_hash])
+def _device_mark(device: str, issued: str, row: sqlite3.Row) -> str:
+    """Changes with the password, so a new password makes every browser unknown again. So does a new epoch."""
+    signed = json.dumps(["device", device, issued, row["id"], row["password_hash"],
+                         *([row["device_epoch"]] if row["device_epoch"] else [])])
     return hmac.new(_request_secret(), signed.encode(), hashlib.sha256).hexdigest()
 
 
 def device_cookie(user_id: int) -> str:
     """Shows that this browser signed in to this account before. It lets nobody in by itself."""
     with connect() as conn:
-        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = conn.execute("SELECT id, password_hash, device_epoch FROM users WHERE id = ?", (user_id,)).fetchone()
     device, issued = secrets.token_hex(16), str(int(time.time()))
-    return f"{device}.{issued}.{_device_mark(device, issued, user_id, row['password_hash'] if row else '')}"
+    return f"{device}.{issued}.{_device_mark(device, issued, row) if row else ''}"
 
 
 def _known_device(cookie: str, row: sqlite3.Row) -> str:
     """Which browser this is, or nothing if it is not known, or not any more."""
     device, issued, mark = (cookie.split(".") + ["", "", ""])[:3]
-    expected = _device_mark(device, issued, row["id"], row["password_hash"])
+    expected = _device_mark(device, issued, row)
     if not hmac.compare_digest(mark.encode(), expected.encode()):
         return ""
     return device if int(issued) > time.time() - DEVICE_SECONDS else ""

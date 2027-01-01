@@ -54,8 +54,9 @@ class AppTest(unittest.TestCase):
         with database.connect() as conn:
             for table, contents in rows.items():
                 conn.execute(f"DELETE FROM {table}")
+                known = {column["name"] for column in conn.execute(f"PRAGMA table_info({table})")}
                 for row in contents:
-                    values = dict(row)
+                    values = {name: value for name, value in dict(row).items() if name in known}
                     conn.execute(f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
                                  list(values.values()))
 

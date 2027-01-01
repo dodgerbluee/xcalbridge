@@ -1,0 +1,5 @@
+{% import "macros.html" as ui %}
+{% call ui.dialog("Address of this app", "/admin/sign-in/address", "Save address", "compact", "People have to open the app here to use single sign-on. A new address changes the callback address, so enter that at every provider again.") %}
+{{ ui.field("app_url", "Address", app_url, type="url", required=True, hint="Such as https://calendars.example.com", extra='inputmode="url"') }}
+{{ ui.confirm_admin(user, always=True, hint="Needed to change where people sign in") }}
+{% endcall %}
