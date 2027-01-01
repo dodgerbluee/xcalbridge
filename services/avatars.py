@@ -16,18 +16,16 @@ from services.turns import Turns
 logger = logging.getLogger(__name__)
 
 SIZE = 256
-# The page crops the picture and sends 256 by 256 pixels. This leaves room for scripts.
+# The page crops the picture and sends 256 by 256 pixels, so nothing larger is unpacked.
 MAX_BYTES = 2 * 1024 * 1024
-_MAX_SIDE = 1024
 _turns = Turns(waiting=10)
 
 
 def _redraw(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as picture:
         # Known from the first bytes. A small file can hold a picture that takes 100 MB to draw.
-        if max(picture.size) > _MAX_SIDE:
-            raise UserError(f"Choose a picture of at most {_MAX_SIDE} by {_MAX_SIDE} pixels.", "picture")
-        picture.thumbnail((2 * SIZE, 2 * SIZE))
+        if max(picture.size) > SIZE:
+            raise UserError(f"Choose a picture of at most {SIZE} by {SIZE} pixels.", "picture")
         upright = ImageOps.exif_transpose(picture).convert("RGBA")
     square = ImageOps.fit(upright, (SIZE, SIZE))
     plain = Image.new("RGB", square.size, "white")

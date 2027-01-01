@@ -755,7 +755,7 @@ class AvatarTests(AppTest):
         self.create_admin()
         accounts.create_user("Sam", "sam", "", PASSWORD)
 
-    def picture(self, kind="PNG", size=(900, 300), **options):
+    def picture(self, kind="PNG", size=(256, 90), **options):
         buffer = io.BytesIO()
         Image.new("RGB", size, "red").save(buffer, kind, **options)
         return buffer.getvalue()
@@ -781,13 +781,13 @@ class AvatarTests(AppTest):
     def test_other_files_are_refused(self):
         gif = self.picture("GIF")
         for data in (b"", b"<svg xmlns='http://www.w3.org/2000/svg'/>", gif, self.picture()[:60],
-                     self.picture(size=(1025, 1)), b"x" * (2 * 1024 * 1024 + 1)):
+                     self.picture(size=(257, 1)), b"x" * (2 * 1024 * 1024 + 1)):
             self.assertEqual(self.upload(data).status_code, 400, data[:20])
 
     def test_a_huge_picture_is_refused_before_it_is_unpacked(self):
         with mock.patch("PIL.ImageFile.ImageFile.load", side_effect=AssertionError("unpacked")):
             answer = self.upload(self.picture(size=(6000, 6000)))
-        self.assertEqual((answer.status_code, "1024" in answer.text), (400, True))
+        self.assertEqual((answer.status_code, "256" in answer.text), (400, True))
 
     def test_one_picture_at_a_time_with_a_short_queue(self):
         running, most, gate = [], [], threading.Event()
@@ -816,8 +816,8 @@ class AvatarTests(AppTest):
         self.assertEqual((max(most), [job.result() for job in work].count(200)), (1, 11))
 
     def test_a_turned_photo_stands_upright(self):
-        photo = Image.new("RGB", (400, 400), "red")
-        photo.paste("blue", (0, 0, 400, 200))
+        photo = Image.new("RGB", (200, 200), "red")
+        photo.paste("blue", (0, 0, 200, 100))
         exif = Image.Exif()
         exif[0x0112] = 3  # upside down
         buffer = io.BytesIO()
