@@ -169,6 +169,11 @@ uvicorn main:app --port 8080 --reload
 ruff check .
 mypy main.py manage.py tests
 python -m unittest discover -s tests
+
+# The pages in a real browser
+pip install -r requirements-browser.txt
+playwright install chromium
+python -m unittest discover -s browser_tests -t .
 ```
 
 It is a FastAPI app with server-rendered pages, a small script in `static/app.js` and SQLite. Build an image that shows a release number with `docker build --build-arg VERSION=1.2.3 .`; without it, the menu shows `dev`.

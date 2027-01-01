@@ -84,7 +84,7 @@ async function finish(result, focusId) {
 // ---------------------------------------------------------------------------
 
 function values(form) {
-    return $$('input, select', form)
+    return $$('input, select, textarea', form)
         .filter(input => input.name !== 'events_json')
         .map(input => input.type === 'file' ? [...input.files].map(file => file.name + file.size).join()
             : input.type === 'checkbox' ? input.checked : input.value)
